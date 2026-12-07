@@ -27,6 +27,15 @@ HARDEN_DESKTOP="${HARDEN_DESKTOP:-false}"
 PELORUS="${PELORUS:-true}"
 SELKIES_TAG="${SELKIES_TAG:-debiantrixie-60ce2ea6-ls152}"
 
+if [ -z "${LXC_TITLE:-}" ] && [ -f "$CHOME/.config/selkies/selkies.env" ]; then
+  title_from_file=$(grep "^TITLE=" "$CHOME/.config/selkies/selkies.env" | cut -d= -f2- | tr -d '"\r' || true)
+  [ -n "$title_from_file" ] && LXC_TITLE="$title_from_file"
+fi
+if [ -z "${LXC_TITLE:-}" ]; then
+  LXC_TITLE="$(hostname -s 2>/dev/null || true)"
+fi
+[ -z "${LXC_TITLE:-}" ] && LXC_TITLE="Selkies"
+
 # 1. Obtain default.conf template from rootfs, local cache, or fallback git clone
 if [ -n "$SELKIES_ROOTFS" ] && [ -f "$SELKIES_ROOTFS/defaults/default.conf" ]; then
   echo "Using default.conf template from rootfs image: $SELKIES_ROOTFS/defaults/default.conf"
@@ -100,6 +109,27 @@ fi
 if [ -d "/usr/share/selkies/$DASHBOARD" ]; then
   rm -rf /usr/share/selkies/web
   cp -a "/usr/share/selkies/$DASHBOARD" /usr/share/selkies/web
+fi
+
+# Update static HTML <title> and Nginx sub_filter to use LXC_TITLE
+LXC_TITLE_HTML=$(printf '%s' "$LXC_TITLE" | sed 's/&/\&amp;/g; s/</\&lt;/g; s/>/\&gt;/g; s/"/\&quot;/g; s/'"'"'/\&#39;/g')
+LXC_TITLE_SED=$(printf '%s' "$LXC_TITLE_HTML" | sed 's/[&|\\]/\\&/g')
+for idx_html in /usr/share/selkies/web/index.html /usr/share/selkies/www/index.html; do
+  if [ -f "$idx_html" ]; then
+    sed -i -E "s|<title>[^<]*</title>|<title>${LXC_TITLE_SED}</title>|i" "$idx_html"
+  fi
+done
+if nginx -V 2>&1 | grep -q "http_sub_module" && ! grep -q "sub_filter" "${NGINX_CONFIG}"; then
+  awk -v title="${LXC_TITLE_HTML}" '
+    /^[[:space:]]*server_name[[:space:]]/ && !added {
+      print
+      print "    sub_filter \x27<title>Selkies</title>\x27 \x27<title>" title "</title>\x27;"
+      print "    sub_filter_once on;"
+      added = 1
+      next
+    }
+    { print }
+  ' "${NGINX_CONFIG}" > "${NGINX_CONFIG}.tmp" && mv "${NGINX_CONFIG}.tmp" "${NGINX_CONFIG}"
 fi
 
 # Favicon / icon setup

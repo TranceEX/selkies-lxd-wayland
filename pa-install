@@ -1,0 +1,74 @@
+#!/bin/bash
+# Script : ~/.local/bin/pa-install : Install a proot-apps application with a resumable download.
+# Useful on slow or unstable connections, where the stock installer
+# (curl piped into tar) cannot resume an interrupted download.
+#
+# Usage: pa-install <app>      e.g. pa-install opencode
+
+APP="${1:-}"
+if [ -z "$APP" ]; then
+  echo "Usage: pa-install <app>   e.g. pa-install opencode"
+  exit 1
+fi
+
+export PATH=$HOME/.local/bin:$PATH
+IMG=linuxserver/proot-apps
+ARCH=$(uname -m | sed 's/x86_64/amd64/;s/aarch64/arm64/')
+REPO=${PA_TMP:-/tmp/repo}                    # temporary download area (override with PA_TMP)
+NAME=ghcr.io_linuxserver_proot-apps_$APP
+D=$REPO/$NAME                                # holds app.tar.gz and SHALAYER
+INST=$HOME/proot-apps/$NAME                  # final install location
+
+# Refuse to overwrite an existing installation
+if [ -d "$INST" ]; then
+  echo "App '$APP' is already installed in $INST."
+  echo "To reinstall: proot-apps remove $APP, then run pa-install again."
+  exit 1
+fi
+mkdir -p "$D"
+
+# Anonymous pull token for ghcr.io (same endpoint as proot-apps uses)
+tok() { curl -sf "https://ghcr.io/token?scope=repository%3A$IMG%3Apull" | jq -r .token; }
+
+# Accept both OCI and Docker manifest types
+ACC='application/vnd.oci.image.index.v1+json,application/vnd.oci.image.manifest.v1+json,application/vnd.docker.distribution.manifest.list.v2+json,application/vnd.docker.distribution.manifest.v2+json'
+
+# Fetch a manifest by tag or digest
+getm() { curl -sf -H "Authorization: Bearer $(tok)" -H "Accept: $ACC" "https://ghcr.io/v2/$IMG/manifests/$1"; }
+
+# Resolve the manifest for this CPU architecture, then take the first layer
+# (the installer itself uses .layers[0])
+IDX=$(getm "$APP")
+MDIG=$(echo "$IDX" | jq -r --arg a "$ARCH" '.manifests[]? | select(.platform.architecture==$a and .platform.os=="linux") | .digest' | head -1)
+if [ -n "$MDIG" ]; then MAN=$(getm "$MDIG"); else MAN="$IDX"; fi
+LAYER=$(echo "$MAN" | jq -r '.layers[0].digest')
+SIZE=$(echo "$MAN" | jq -r '.layers[0].size')
+
+if [ -z "$LAYER" ] || [ "$LAYER" = "null" ]; then
+  echo "ERROR: no manifest found for '$APP' (wrong app name or network problem)."
+  exit 1
+fi
+echo "app=$APP arch=$ARCH layer=$LAYER size=$SIZE"
+
+# Download with resume (-C -). Repeat until the file reaches the expected size.
+# A fresh token is requested on every attempt because tokens expire.
+for i in $(seq 1 300); do
+  [ "$(stat -c %s "$D/app.tar.gz" 2>/dev/null || echo 0)" = "$SIZE" ] && break
+  echo "--- attempt $i ---"
+  curl -f -L -C - --retry 5 --retry-delay 3 \
+    -H "Authorization: Bearer $(tok)" \
+    -o "$D/app.tar.gz" "https://ghcr.io/v2/$IMG/blobs/$LAYER" || sleep 3
+done
+
+# Verify integrity against the digest from the registry
+GOT=$(sha256sum "$D/app.tar.gz" | cut -d' ' -f1)
+if [ "$GOT" != "${LAYER#sha256:}" ]; then
+  echo "ERROR: checksum mismatch. Delete $D/app.tar.gz and run again."
+  exit 1
+fi
+echo "SHA OK"
+
+# Install from the local copy (PA_REPO_FOLDER makes proot-apps skip the download),
+# then remove the temporary files only if the installation succeeded
+echo "$LAYER" > "$D/SHALAYER"
+PA_REPO_FOLDER=$REPO $HOME/.local/bin/proot-apps install "$APP" && rm -rf "$D"
