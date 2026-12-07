@@ -141,7 +141,6 @@ if [ "${DESKTOP_ENV_LOWER}" = "xfce" ]; then
   export SDL_VIDEODRIVER=wayland
   export MOZ_ENABLE_WAYLAND=1
   export LABWC_UPDATE_ACTIVATION_ENV=1
-  export WLR_NO_HARDWARE_CURSORS=1
 
   # Software rendering fallback for LXC without GPU passthrough
   if [ "${KWIN_COMPOSE}" = "Q" ] || [ "${KWIN_COMPOSE}" = "QPainter" ]; then
@@ -324,7 +323,6 @@ SWAY_CFG
   export CLUTTER_BACKEND=wayland
   export SDL_VIDEODRIVER=wayland
   export MOZ_ENABLE_WAYLAND=1
-  export WLR_NO_HARDWARE_CURSORS=1
 
   # Software rendering fallback for LXC without GPU passthrough
   if [ "${KWIN_COMPOSE}" = "Q" ] || [ "${KWIN_COMPOSE}" = "QPainter" ]; then

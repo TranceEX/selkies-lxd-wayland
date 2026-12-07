@@ -253,10 +253,7 @@ has_nvidia_devices() {
   return 1
 }
 
-has_nvidia_userspace() {
-  if command -v nvidia-smi >/dev/null 2>&1 && nvidia-smi >/dev/null 2>&1; then
-    return 0
-  fi
+find_ldconfig() {
   local ldconfig_bin="" p
   ldconfig_bin="$(command -v ldconfig 2>/dev/null || true)"
   if [ -z "$ldconfig_bin" ]; then
@@ -267,6 +264,15 @@ has_nvidia_userspace() {
       fi
     done
   fi
+  printf '%s\n' "$ldconfig_bin"
+}
+
+has_nvidia_userspace() {
+  if command -v nvidia-smi >/dev/null 2>&1 && nvidia-smi >/dev/null 2>&1; then
+    return 0
+  fi
+  local ldconfig_bin
+  ldconfig_bin="$(find_ldconfig)"
   if [ -n "$ldconfig_bin" ] && "$ldconfig_bin" -p 2>/dev/null | grep -q 'libEGL_nvidia\.so\.0'; then
     return 0
   fi
@@ -789,6 +795,51 @@ verify_dri_groups() {
 }
 verify_dri_groups
 
+configure_nvidia_gbm_egl() {
+  [ "${ARCH:-$(uname -m)}" = "x86_64" ] || return 0
+
+  local ldconfig_bin
+  ldconfig_bin="$(find_ldconfig)"
+
+  local gbm_dir="/usr/lib/x86_64-linux-gnu/gbm"
+  local gbm_link="$gbm_dir/nvidia-drm_gbm.so"
+  local allocator_target=""
+
+  if [ -e /usr/lib/x86_64-linux-gnu/libnvidia-allocator.so.1 ]; then
+    allocator_target="../libnvidia-allocator.so.1"
+  elif [ -n "$ldconfig_bin" ]; then
+    allocator_target="$("$ldconfig_bin" -p 2>/dev/null | awk '/libnvidia-allocator\.so\.1/ {print $NF; exit}')"
+  fi
+
+  if [ -n "$allocator_target" ] && [ ! -e "$gbm_link" ]; then
+    log "Configuring NVIDIA GBM backend symlink ($gbm_link -> $allocator_target)..."
+    sudo mkdir -p "$gbm_dir"
+    sudo ln -sf "$allocator_target" "$gbm_link"
+  fi
+
+  local egl_vendor_dir="/usr/share/glvnd/egl_vendor.d"
+  local egl_icd_file="$egl_vendor_dir/10_nvidia.json"
+  local has_egl_nvidia=0
+
+  if [ -e /usr/lib/x86_64-linux-gnu/libEGL_nvidia.so.0 ] \
+     || { [ -n "$ldconfig_bin" ] && "$ldconfig_bin" -p 2>/dev/null | grep -q 'libEGL_nvidia\.so\.0'; }; then
+    has_egl_nvidia=1
+  fi
+
+  if [ "$has_egl_nvidia" -eq 1 ] && [ ! -e "$egl_icd_file" ]; then
+    log "Configuring GLVND NVIDIA EGL ICD ($egl_icd_file)..."
+    sudo mkdir -p "$egl_vendor_dir"
+    sudo tee "$egl_icd_file" > /dev/null << 'EOF'
+{
+  "file_format_version": "1.0.0",
+  "ICD": {
+    "library_path": "libEGL_nvidia.so.0"
+  }
+}
+EOF
+  fi
+}
+
 verify_nvidia_userspace() {
   if ! has_nvidia_devices; then
     return 0
@@ -796,6 +847,7 @@ verify_nvidia_userspace() {
 
   if has_nvidia_userspace; then
     echo "[OK] NVIDIA userspace libraries detected"
+    configure_nvidia_gbm_egl
   else
     warn "NVIDIA device nodes (/dev/nvidia*) detected, but NVIDIA userspace libraries are missing (typical for a fresh Proxmox LXC)."
     warn "  On the Proxmox host: ensure 'options nvidia-drm modeset=1' is enabled and pass both /dev/nvidia* and /dev/dri/* into the container."
@@ -856,17 +908,60 @@ if [ -z "${SELKIES_IMAGE:-}" ]; then
 fi
 export SELKIES_TAG="${SELKIES_IMAGE#*:}"
 
+pull_selkies_image() {
+  local image="$1"
+  local max_attempts=5
+  local retry_delay=15
+  local attempt=1
+  local pull_log
+  local layers_dir
+  local mismatch_path resolved_path
+
+  layers_dir="$(readlink -f "$HOME/.udocker/layers" 2>/dev/null || echo "$HOME/.udocker/layers")"
+  pull_log="$(mktemp /tmp/udocker-pull.XXXXXX)"
+
+  while [ "$attempt" -le "$max_attempts" ]; do
+    echo "[INFO] Pulling Selkies image ($attempt/$max_attempts): $image"
+    : > "$pull_log"
+
+    if udocker pull "$image" 2>&1 | tee "$pull_log"; then
+      rm -f -- "$pull_log"
+      return 0
+    fi
+
+    warn "udocker pull failed (attempt $attempt/$max_attempts)."
+
+    while IFS= read -r mismatch_path; do
+      [ -n "$mismatch_path" ] || continue
+      resolved_path="$(readlink -f -- "$mismatch_path" 2>/dev/null || true)"
+      if [ -n "$resolved_path" ] && [[ "$resolved_path" == "$layers_dir/"* ]] && [ -f "$resolved_path" ]; then
+        warn "Removing incomplete layer file: $resolved_path"
+        rm -f -- "$resolved_path"
+      fi
+    done < <(sed -n 's/.*file size mismatch:[[:space:]]*//p' "$pull_log" | tr -d '\r' | sed 's/[[:space:]]*$//')
+
+    if [ "$attempt" -lt "$max_attempts" ]; then
+      echo "[INFO] Retrying in ${retry_delay}s..."
+      sleep "$retry_delay"
+    fi
+    attempt=$((attempt + 1))
+  done
+
+  rm -f -- "$pull_log"
+  die "Failed to pull Selkies image '$image' after $max_attempts attempts."
+}
+
 if udocker images 2>/dev/null | awk -v img="$SELKIES_IMAGE" '$1 == img { found=1 } END { exit !found }'; then
   echo "[INFO] Selkies image already present locally in udocker: $SELKIES_IMAGE (skipping pull)."
   udocker rm selkies_tmp 2>/dev/null || true
   if ! udocker create --name=selkies_tmp "$SELKIES_IMAGE"; then
     warn "Failed to create container from local udocker image - re-pulling $SELKIES_IMAGE..."
-    udocker pull "$SELKIES_IMAGE"
+    pull_selkies_image "$SELKIES_IMAGE"
     udocker rm selkies_tmp 2>/dev/null || true
     udocker create --name=selkies_tmp "$SELKIES_IMAGE"
   fi
 else
-  udocker pull "$SELKIES_IMAGE"
+  pull_selkies_image "$SELKIES_IMAGE"
   udocker rm selkies_tmp 2>/dev/null || true
   udocker create --name=selkies_tmp "$SELKIES_IMAGE"
 fi
