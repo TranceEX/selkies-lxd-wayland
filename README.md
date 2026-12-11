@@ -259,15 +259,14 @@ The environment comes pre-configured with [proot-apps](https://github.com/linuxs
    # Install an application (e.g., FileZilla, Blender, LibreOffice)
    proot-apps install filezilla
 
-   # Resumable install for large apps on slow or unstable connections
-   pa-install antigravity
+   # Downloads resume automatically if the connection is interrupted
+   proot-apps install antigravity
 
    # Launch an installed application
    proot-apps run filezilla
    ```
-3. **Resumable Downloads (`pa-install`)**:
-   - On flaky connections, `proot-apps install` pipes `curl` directly into `tar` and restarts from zero if interrupted.
-   - `pa-install <app>` (installed in `~/.local/bin/pa-install`) downloads `app.tar.gz` first with `curl -C -` in a retry loop, verifies the SHA-256 digest, and installs from the local cache via `PA_REPO_FOLDER`. Use `PA_TMP=/path/to/tmp` to override the temporary download directory (default: `/tmp/repo`).
+3. **Resumable Downloads**:
+   - This project installs its bundled `proot-apps` script instead of the copy included in the LinuxServer.io image. It resumes interrupted downloads and verifies each archive's SHA-256 digest before extraction.
 
 ---
 

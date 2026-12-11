@@ -1030,12 +1030,16 @@ if [ -d "$SELKIES_ROOTFS/proot-apps" ]; then
   sudo rclone copy -L "$SELKIES_ROOTFS/proot-apps" /proot-apps
   sudo chmod -R a+rX /proot-apps
   mkdir -p "$HOME/.local/bin"
-  cp -a /proot-apps/* "$HOME/.local/bin/"
-  chmod +x "$HOME/.local/bin/proot" "$HOME/.local/bin/proot-apps" "$HOME/.local/bin/jq" 2>/dev/null || true
-  if [ -f "$SCRIPT_DIR/pa-install" ]; then
-    cp -f "$SCRIPT_DIR/pa-install" "$HOME/.local/bin/pa-install"
-    chmod 755 "$HOME/.local/bin/pa-install"
+  for bundled_file in /proot-apps/*; do
+    [ -e "$bundled_file" ] || continue
+    [ "$(basename "$bundled_file")" = "proot-apps" ] && continue
+    cp -a "$bundled_file" "$HOME/.local/bin/"
+  done
+  if [ ! -f "$SCRIPT_DIR/proot-apps" ]; then
+    die "Repository proot-apps script not found at $SCRIPT_DIR/proot-apps."
   fi
+  cp -f "$SCRIPT_DIR/proot-apps" "$HOME/.local/bin/proot-apps"
+  chmod +x "$HOME/.local/bin/proot" "$HOME/.local/bin/proot-apps" "$HOME/.local/bin/jq" 2>/dev/null || true
   ln -sfn proot "$HOME/.local/bin/bwrap"
   rm -f "$HOME/.local/bin/proot-bwrap"
   if ! grep -qsF 'export PATH="$HOME/.local/bin:$PATH"' "$HOME/.bashrc" 2>/dev/null; then
