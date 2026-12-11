@@ -312,6 +312,17 @@ if ! sudo -v; then
   die "User '$USER' does not have sudo privileges."
 fi
 
+# Selkies reads the default snakeoil private key as this user's systemd service.
+ensure_ssl_cert_group_membership() {
+  sudo groupadd --system --force ssl-cert
+  sudo usermod -aG ssl-cert "$USER"
+  if id -nG "$USER" | tr ' ' '\n' | grep -Fxq ssl-cert; then
+    log "User '$USER' belongs to the ssl-cert group."
+  else
+    die "Failed to add user '$USER' to the ssl-cert group."
+  fi
+}
+
 # Set up full installation logging to /tmp/selkies-lxd-wayland-install.log
 if [ -e "$INSTALL_LOG" ] && [ ! -w "$INSTALL_LOG" ]; then
   sudo chown "$USER:$(id -gn)" "$INSTALL_LOG" 2>/dev/null || sudo rm -f "$INSTALL_LOG" 2>/dev/null || true
@@ -353,6 +364,7 @@ export PATH="$HOME/.local/bin:$PATH"
 
 if [ "$SERVICES_ONLY" = "1" ]; then
   log "--services-only mode: skipping package and component installation."
+  ensure_ssl_cert_group_membership
   ensure_user_session hard
 else
 
@@ -757,6 +769,7 @@ if command -v locale-gen >/dev/null 2>&1; then
 fi
 
 # After dbus-user-session is installed: make sure the user session works
+ensure_ssl_cert_group_membership
 if [ "$PACKAGES_ONLY" = "1" ]; then
   ensure_user_session soft || true
 else
