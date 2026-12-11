@@ -4,7 +4,7 @@ set -eo pipefail
 # ==============================================================================
 # Google Chrome installer for selkies-lxd-wayland
 # Installs Chrome with native Wayland and GPU (VA-API) video decoding flags.
-# Safe to re-run; does not touch Selkies, Nginx or any systemd services.
+# Safe to re-run; does not touch Selkies or any systemd services.
 #
 # Usage:
 #   bash install-chrome.sh [--flags-only]

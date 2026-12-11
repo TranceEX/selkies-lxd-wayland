@@ -144,8 +144,11 @@ reexec_as_user_if_root() {
   fi
 
   local envs="" v
-  for v in DESKTOP_ENV INSTALL_CHROME CHROME_EXTRA_FLAGS PASSWORD CUSTOM_PORT CUSTOM_HTTPS_PORT CUSTOM_WS_PORT SUBFOLDER DASHBOARD \
-           DISABLE_IPV6 SELKIES_FILE_TRANSFERS HARDEN_DESKTOP PELORUS SELKIES_IMAGE KEEP_SELKIES_IMAGE SERVICES_ONLY PACKAGES_ONLY SELKIES_ONLY SKIP_CLEANUP \
+  for v in DESKTOP_ENV INSTALL_CHROME CHROME_EXTRA_FLAGS PASSWORD CUSTOM_PORT CUSTOM_HTTPS_PORT SUBFOLDER \
+           DISABLE_IPV6 SELKIES_FILE_TRANSFERS HARDEN_DESKTOP PELORUS SELKIES_PELORUS SELKIES_IMAGE KEEP_SELKIES_IMAGE SERVICES_ONLY PACKAGES_ONLY SELKIES_ONLY SKIP_CLEANUP \
+           SELKIES_PORT SELKIES_HTTPS_PORT SELKIES_HTTPS_CERT SELKIES_HTTPS_KEY SELKIES_SUBFOLDER \
+           SELKIES_PUBLIC SELKIES_ADDR SELKIES_COMPUTER_USE_BIND SELKIES_COMPUTER_USE_TOKEN SELKIES_COMMAND_ENABLED \
+           SELKIES_PELORUS_PROVIDER SELKIES_PELORUS_ENDPOINT SELKIES_PELORUS_MODEL SELKIES_PELORUS_API_KEY \
            TITLE SELKIES_UI_TITLE KWIN_COMPOSE; do
     [ -n "${!v:-}" ] && envs+=" $(printf '%s=%q' "$v" "${!v}")"
   done
@@ -368,7 +371,8 @@ detect_installed_de() {
 
 # Check whether Selkies or any of its components are already installed on the system
 is_selkies_installed() {
-  if [ -d /lsiopy ] || \
+  if [ -d /opt/selkies ] || \
+     [ -d /lsiopy ] || \
      [ -d /usr/share/selkies ] || \
      [ -f /usr/lib/selkies_input_interposer.so ] || \
      [ -f /usr/lib/selkies_joystick_interposer.so ] || \
@@ -377,6 +381,7 @@ is_selkies_installed() {
      [ -f /usr/local/bin/selkies-startwm-wayland.sh ] || \
      [ -f /usr/local/bin/kwin-xwayland.py ] || \
      [ -f /usr/local/bin/selkies-proot ] || \
+     [ -e /usr/bin/selkies ] || \
      [ -f /usr/bin/selkies-desktop ] || \
      [ -f "$HOME/.config/systemd/user/selkies.service" ] || \
      [ -f "$HOME/.config/systemd/user/desktop.service" ] || \
@@ -389,6 +394,7 @@ is_selkies_installed() {
 }
 
 # Remove all existing Selkies components prior to reinstallation (clean update)
+LEGACY_NGINX_HTPASSWD=0
 remove_existing_selkies() {
   log "Existing Selkies installation detected - removing previous components for clean update..."
 
@@ -399,9 +405,18 @@ remove_existing_selkies() {
   rm -f "$HOME/.config/systemd/user/selkies.service" "$HOME/.config/systemd/user/desktop.service"
   systemctl --user daemon-reload 2>/dev/null || true
 
+  # Stop legacy Nginx before Selkies takes over its public ports.
+  sudo systemctl disable --now nginx 2>/dev/null || true
+  if [ -f /etc/nginx/.htpasswd ]; then
+    LEGACY_NGINX_HTPASSWD=1
+  fi
+  sudo rm -f /etc/nginx/sites-enabled/default /etc/nginx/sites-available/default /etc/nginx/.htpasswd
+  sudo apt-get purge -y nginx nginx-common nginx-full nginx-light libnginx-mod-http-fancyindex 2>/dev/null || true
+
   # 2. Terminate any running Selkies, Pelorus, or session processes
   log "Terminating running Selkies and Pelorus processes..."
   pkill -9 -f '/lsiopy/bin/selkies' 2>/dev/null || true
+  pkill -9 -f '/opt/selkies/bin/selkies' 2>/dev/null || true
   pkill -9 -f '/lsiopy/bin/pelorus' 2>/dev/null || true
   pkill -9 -f 'selkies-startwm-wayland' 2>/dev/null || true
   pkill -9 -f 'kwin-xwayland.py' 2>/dev/null || true
@@ -413,6 +428,7 @@ remove_existing_selkies() {
              /usr/local/bin/selkies-startwm-wayland.sh \
              /usr/local/bin/kwin-xwayland.py \
              /usr/local/bin/selkies-proot \
+             /usr/bin/selkies \
              /usr/bin/selkies-desktop
 
   # 4. Remove Selkies interposer libraries and fake libudev
@@ -423,8 +439,8 @@ remove_existing_selkies() {
              /opt/lib/libudev.so.1.0.0-fake
 
   # 5. Remove Selkies virtual environment, web assets, and proot-apps
-  log "Removing /lsiopy, /usr/share/selkies, and /proot-apps..."
-  sudo rm -rf /lsiopy /usr/share/selkies /proot-apps
+  log "Removing old Selkies bundle, Python environment, web assets, and proot-apps..."
+  sudo rm -rf /opt/selkies /lsiopy /usr/share/selkies /proot-apps
   rm -f "$HOME/.local/bin/proot" "$HOME/.local/bin/proot-apps" "$HOME/.local/bin/bwrap" "$HOME/.local/bin/jq" "$HOME/.local/bin/pa-install" 2>/dev/null || true
 
   # 6. Remove PulseAudio custom configuration
@@ -636,7 +652,7 @@ fi
 sudo apt update
 
 COMMON_PACKAGES=(
-  acl curl git libepoxy0 libnginx-mod-http-fancyindex locales locales-all nginx pipx pulseaudio pulseaudio-utils ssl-cert unzip
+  acl curl git libepoxy0 locales locales-all pipx pulseaudio pulseaudio-utils ssl-cert unzip
   x11-xkb-utils xcvt xdotool xclip xsel xwayland
   at-spi2-core dbus-user-session wl-clipboard python3 python3-pip
   python3-gi python3-gi-cairo gir1.2-atspi-2.0 gir1.2-gtk-3.0 foot
@@ -899,15 +915,13 @@ pipx install udocker 2>/dev/null || pipx upgrade udocker 2>/dev/null || true
 # Select the appropriate LinuxServer.io Selkies base image for the detected OS
 if [ -z "${SELKIES_IMAGE:-}" ]; then
   if [ "$DISTRO" = "ubuntu" ]; then
-    SELKIES_IMAGE="lsiobase/selkies:ubunturesolute-87420d8d-ls41"
-    echo "[INFO] Using Ubuntu Resolute Raccoon Selkies image: $SELKIES_IMAGE"
+    SELKIES_IMAGE="lsiobase/selkies:ubunturesolute-ecbf2e50-ls62"
+    echo "[INFO] Using Ubuntu Resolute Raccoon Selkies 2.3.0 image: $SELKIES_IMAGE"
   else
-    SELKIES_IMAGE="lsiobase/selkies:debiantrixie-60ce2ea6-ls152"
-    echo "[INFO] Using Debian Trixie Selkies image: $SELKIES_IMAGE"
+    SELKIES_IMAGE="lsiobase/selkies:debiantrixie-beebdfae-ls155"
+    echo "[INFO] Using Debian Trixie Selkies 2.3.0 image: $SELKIES_IMAGE"
   fi
 fi
-export SELKIES_TAG="${SELKIES_IMAGE#*:}"
-
 pull_selkies_image() {
   local image="$1"
   local max_attempts=5
@@ -973,17 +987,21 @@ if [ -z "$SELKIES_ROOTFS" ] || [ ! -d "$SELKIES_ROOTFS" ]; then
 fi
 echo "Located image rootfs: $SELKIES_ROOTFS"
 
-echo "--- Copying Selkies binaries and libraries ---"
+if [ ! -x "$SELKIES_ROOTFS/opt/selkies/bin/selkies" ]; then
+  die "Selkies 2.3.0 bundle not found at $SELKIES_ROOTFS/opt/selkies/bin/selkies. Check SELKIES_IMAGE."
+fi
+
+echo "--- Copying Selkies bundle and libraries ---"
+sudo mkdir -p /opt/selkies
+sudo cp -a "$SELKIES_ROOTFS/opt/selkies/." /opt/selkies/
+sudo ln -sfn /opt/selkies/bin/selkies /usr/bin/selkies
+sudo ln -sfn /opt/selkies/bin/selkies-desktop /usr/bin/selkies-desktop
 sudo rclone copy -L "$SELKIES_ROOTFS/usr/lib/selkies_input_interposer.so" /usr/lib/
 sudo ln -sf /usr/lib/selkies_input_interposer.so /usr/lib/selkies_joystick_interposer.so
 if [ -f "$SELKIES_ROOTFS/usr/lib/selkies_v4l2_interposer.so" ]; then
   sudo rclone copy -L "$SELKIES_ROOTFS/usr/lib/selkies_v4l2_interposer.so" /usr/lib/
 fi
 sudo rclone copy -L "$SELKIES_ROOTFS/opt/lib/libudev.so.1.0.0-fake" /opt/lib/
-if [ -f "$SELKIES_ROOTFS/usr/bin/selkies-desktop" ]; then
-  sudo rclone copy -L "$SELKIES_ROOTFS/usr/bin/selkies-desktop" /usr/bin/
-  sudo chmod 755 /usr/bin/selkies-desktop
-fi
 if [ -f "$SELKIES_ROOTFS/usr/local/bin/selkies-proot" ]; then
   sudo rclone copy -L "$SELKIES_ROOTFS/usr/local/bin/selkies-proot" /usr/local/bin/
   # The LinuxServer image uses an s6-overlay shebang (with-contenv) that does not
@@ -1014,39 +1032,17 @@ if [ -d "$SELKIES_ROOTFS/proot-apps" ]; then
     echo 'source <(proot-apps completion bash)' >> "$HOME/.bashrc"
   fi
 fi
-sudo rclone copy -L "$SELKIES_ROOTFS/lsiopy" /lsiopy
 sudo rclone copy -L "$SELKIES_ROOTFS/usr/share/selkies" /usr/share/selkies
 sudo chmod -R a+rX /usr/share/selkies
-sudo chmod -R a+rX /lsiopy
-sudo chmod a+x /lsiopy/bin/*
 
-# Check and install Pelorus if missing from extracted venv.
-# Pelorus is NOT set up for Sway: its window backend only supports KWin (KDE) and Labwc (XFCE),
-# so no fallback install, no /usr/local/bin/pelorus link, no service start and no Nginx route.
-# (The Python package itself ships inside the /lsiopy venv of the image and is left untouched.)
-if [ "$DESKTOP_ENV" = "sway" ]; then
-  echo "--- Verifying Selkies components (Pelorus is skipped for Sway) ---"
-  sudo rm -f /usr/local/bin/pelorus
-else
-  echo "--- Verifying Selkies and Pelorus components ---"
-  if [ -f /lsiopy/bin/pelorus ]; then
-    echo "[OK] Found /lsiopy/bin/pelorus in extracted image."
-  else
-    echo "[WARNING] /lsiopy/bin/pelorus not found, installing Pelorus into /lsiopy venv..."
-    sudo /lsiopy/bin/pip install git+https://github.com/linuxserver/pelorus.git || true
-  fi
-  sudo ln -sf /lsiopy/bin/pelorus /usr/local/bin/pelorus
-fi
-sudo ln -sf /lsiopy/bin/selkies /usr/local/bin/selkies
-
-# 9. Check for missing dynamic library dependencies in /lsiopy
-echo "--- Checking dynamic library dependencies in /lsiopy ---"
-MISSING_LIBS=$(find /lsiopy -name "*.so*" -exec ldd {} + 2>/dev/null | grep "not found" | sort -u || true)
+# 9. Check the self-contained Selkies bundle dependencies.
+echo "--- Checking dynamic library dependencies in /opt/selkies ---"
+MISSING_LIBS=$(find /opt/selkies -type f -perm -u+x -exec ldd {} + 2>/dev/null | grep "not found" | sort -u || true)
 if [ -n "$MISSING_LIBS" ]; then
-  echo "WARNING: Found missing shared libraries for /lsiopy:"
+  echo "WARNING: Found missing shared libraries for /opt/selkies:"
   echo "$MISSING_LIBS"
 else
-  echo "[OK] All library dependencies in /lsiopy are satisfied."
+  echo "[OK] All library dependencies in /opt/selkies are satisfied."
 fi
 
 # 10. Reset capabilities on compositors and disable UDisks2 D-Bus activation (required for unprivileged LXC containers)
@@ -1058,12 +1054,8 @@ for comp in kwin_wayland labwc sway; do
 done
 sudo rm -f /usr/share/dbus-1/system-services/org.freedesktop.UDisks2.service
 
-# 11. Prepare configuration directory (and the Pelorus AI agent directory /config/agent, not needed for Sway)
-if [ "$DESKTOP_ENV" = "sway" ]; then
-  sudo install -d -m 0755 -o "$USER" -g "$(id -gn)" /config
-else
-  sudo install -d -m 0755 -o "$USER" -g "$(id -gn)" /config /config/agent
-fi
+# 11. Prepare the user configuration directory. Pelorus settings now live in selkies.env.
+sudo install -d -m 0755 -o "$USER" -g "$(id -gn)" /config
 sudo chown -R "$USER:$(id -gn)" /config 2>/dev/null || true
 
 # Prepare /tmp/.X11-unix directory for XWayland session
@@ -1097,135 +1089,260 @@ LXC_TITLE="$(hostname -s 2>/dev/null || true)"
 [ -z "$LXC_TITLE" ] && LXC_TITLE="Selkies"
 export LXC_TITLE
 
+# Read the last configured value for KEY from an env file, stripping only outer quotes.
+config_read() {
+  local file="$1" key="$2"
+  [ -f "$file" ] || return 0
+  awk -F= -v key="$key" '$1 == key { sub(/^[^=]*=/, ""); value=$0 } END { print value }' "$file" \
+    | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' -e 's/^"//' -e 's/"$//' -e "s/^'//" -e "s/'$//"
+}
+
+config_has() {
+  local file="$1" key="$2"
+  [ -f "$file" ] && grep -q "^${key}=" "$file"
+}
+
+config_value() {
+  local key="$1" legacy_key="${2:-}" default="${3:-}" value file
+  local files=("$HOME/.config/selkies/selkies.env")
+  if [ "$created_selkies_env" = "1" ]; then
+    files=("$HOME/.config/selkies/selkies.env.bak" "${files[0]}")
+  else
+    files+=("$HOME/.config/selkies/selkies.env.bak")
+  fi
+  for file in "${files[@]}"; do
+    value="$(config_read "$file" "$key")"
+    if [ -z "$value" ] && [ -n "$legacy_key" ]; then
+      value="$(config_read "$file" "$legacy_key")"
+    fi
+    if [ -n "$value" ]; then
+      printf '%s' "$value"
+      return 0
+    fi
+  done
+  printf '%s' "$default"
+}
+
+config_set() {
+  local key="$1" value="$2" file="$HOME/.config/selkies/selkies.env" tmp
+  tmp="$(mktemp "${file}.XXXXXX")"
+  awk -v key="$key" 'index($0, key "=") != 1 { print }' "$file" > "$tmp"
+  printf '%s=%s\n' "$key" "$value" >> "$tmp"
+  chmod 600 "$tmp"
+  mv "$tmp" "$file"
+}
+
+config_set_quoted() {
+  local key="$1" value="$2"
+  value="${value//\\/\\\\}"
+  value="${value//\"/\\\"}"
+  config_set "$key" "\"$value\""
+}
+
+config_remove() {
+  local key="$1" file="$HOME/.config/selkies/selkies.env" tmp
+  tmp="$(mktemp "${file}.XXXXXX")"
+  awk -v key="$key" 'index($0, key "=") != 1 { print }' "$file" > "$tmp"
+  chmod 600 "$tmp"
+  mv "$tmp" "$file"
+}
+
 created_selkies_env=0
 if [ ! -f ~/.config/selkies/selkies.env ]; then
   created_selkies_env=1
   cp selkies.env ~/.config/selkies/selkies.env
   echo "[OK] Created ~/.config/selkies/selkies.env"
-  init_title="${TITLE:-$LXC_TITLE}"
-  init_ui_title="${SELKIES_UI_TITLE:-$LXC_TITLE}"
-  init_title_sed=$(printf '%s' "$init_title" | sed 's/[&|\\]/\\&/g')
-  init_ui_title_sed=$(printf '%s' "$init_ui_title" | sed 's/[&|\\]/\\&/g')
-  sed -i "s|^TITLE=.*|TITLE=\"${init_title_sed}\"|" ~/.config/selkies/selkies.env
-  sed -i "s|^SELKIES_UI_TITLE=.*|SELKIES_UI_TITLE=\"${init_ui_title_sed}\"|" ~/.config/selkies/selkies.env
-  # In update mode: restore custom settings from backup if present and not overridden
-  if [ -f ~/.config/selkies/selkies.env.bak ]; then
-    for var in PELORUS_PROVIDER PELORUS_ENDPOINT PELORUS_MODEL PELORUS_API_KEY CUSTOM_PORT CUSTOM_HTTPS_PORT XKB_DEFAULT_LAYOUT XKB_DEFAULT_MODEL LANG LC_ALL TITLE SELKIES_UI_TITLE KWIN_COMPOSE; do
-      old_val=$(grep "^${var}=" ~/.config/selkies/selkies.env.bak 2>/dev/null | cut -d= -f2- | tr -d '\r' || true)
-      if [ -n "$old_val" ] && [ "$old_val" != '""' ] && [ "$old_val" != "''" ] && [ -z "${!var:-}" ]; then
-        if [ "$var" = "TITLE" ] || [ "$var" = "SELKIES_UI_TITLE" ]; then
-          if [ "$old_val" = "Selkies" ] || [ "$old_val" = '"Selkies"' ] \
-             || [[ "$old_val" =~ ^\"?(Debian|Ubuntu)-[0-9.]+\ \((KDE|XFCE|Sway)\)\"?$ ]]; then
-            continue
-          fi
-          if ! [[ "$old_val" =~ ^\".*\"$ || "$old_val" =~ ^\'.*\'$ ]]; then
-            old_val="\"${old_val//\"/\\\"}\""
-          fi
-        fi
-        old_val_sed=$(printf '%s' "$old_val" | sed 's/[&|\\]/\\&/g')
-        sed -i "s|^${var}=.*|${var}=${old_val_sed}|" ~/.config/selkies/selkies.env
-      fi
-    done
-  fi
 fi
 
-# Auto-select KWIN_COMPOSE=O2 when a working GPU is detected (unless user overrode it or had it in selkies.env.bak)
-# Do not force GBM_BACKEND=nvidia-drm so Incus setups without /dev/dri keep working.
-bak_kwin_compose=""
-if [ -f ~/.config/selkies/selkies.env.bak ]; then
-  bak_kwin_compose=$(grep "^KWIN_COMPOSE=" ~/.config/selkies/selkies.env.bak 2>/dev/null | cut -d= -f2- | tr -d ' "\r' || true)
-fi
+# Prefer explicit installer values, then the current config, then its pre-upgrade backup.
+config_set DESKTOP_ENVIRONMENT "$DESKTOP_ENV"
 
-desired_kwin_compose=""
-if [ -n "${KWIN_COMPOSE:-}" ]; then
-  desired_kwin_compose="$KWIN_COMPOSE"
-elif [ "$created_selkies_env" = "1" ] && [ -z "$bak_kwin_compose" ]; then
+backup_kwin_compose="$(config_read "$HOME/.config/selkies/selkies.env.bak" KWIN_COMPOSE)"
+desired_kwin_compose="${KWIN_COMPOSE:-}"
+if [ -z "$desired_kwin_compose" ] && [ "$created_selkies_env" != "1" ]; then
+  desired_kwin_compose="$(config_value KWIN_COMPOSE '' '')"
+elif [ -z "$desired_kwin_compose" ] && [ -n "$backup_kwin_compose" ]; then
+  desired_kwin_compose="$backup_kwin_compose"
+fi
+if [ -z "$desired_kwin_compose" ]; then
   if has_working_gpu; then
-    desired_kwin_compose="O2"
-    echo "[OK] Working GPU detected - setting KWIN_COMPOSE=O2 in ~/.config/selkies/selkies.env"
-  fi
-elif ! grep -q "^KWIN_COMPOSE=" ~/.config/selkies/selkies.env; then
-  if has_working_gpu; then
-    desired_kwin_compose="O2"
+    desired_kwin_compose=O2
     echo "[OK] Working GPU detected - setting KWIN_COMPOSE=O2 in ~/.config/selkies/selkies.env"
   else
-    desired_kwin_compose="Q"
+    desired_kwin_compose=Q
   fi
 fi
+config_set KWIN_COMPOSE "$desired_kwin_compose"
 
-if [ -n "$desired_kwin_compose" ]; then
-  kwin_compose_sed=$(printf '%s' "$desired_kwin_compose" | sed 's/[&|\\]/\\&/g')
-  if grep -q "^KWIN_COMPOSE=" ~/.config/selkies/selkies.env; then
-    sed -i "s|^KWIN_COMPOSE=.*|KWIN_COMPOSE=${kwin_compose_sed}|" ~/.config/selkies/selkies.env
-  else
-    echo "KWIN_COMPOSE=${desired_kwin_compose}" >> ~/.config/selkies/selkies.env
-  fi
-fi
+lxc_title="$(hostname -s 2>/dev/null || true)"
+[ -n "$lxc_title" ] || lxc_title=Selkies
+ui_title="${SELKIES_UI_TITLE:-${TITLE:-$(config_value SELKIES_UI_TITLE TITLE "$lxc_title")}}"
+config_set_quoted SELKIES_UI_TITLE "$ui_title"
 
-# Synchronize desktop environment and Pelorus environment settings
-sed -i '/^DESKTOP_ENVIRONMENT=/d' ~/.config/selkies/selkies.env
-echo "DESKTOP_ENVIRONMENT=$DESKTOP_ENV" >> ~/.config/selkies/selkies.env
-
-if [ "$DESKTOP_ENV" = "xfce" ]; then
-  sed -i '/^PELORUS_ENVIRONMENT=/d' ~/.config/selkies/selkies.env
-  echo 'PELORUS_ENVIRONMENT="XFCE Desktop (Linux)"' >> ~/.config/selkies/selkies.env
-elif [ "$DESKTOP_ENV" = "sway" ]; then
-  sed -i '/^PELORUS_ENVIRONMENT=/d' ~/.config/selkies/selkies.env
-else
-  sed -i '/^PELORUS_ENVIRONMENT=/d' ~/.config/selkies/selkies.env
-  echo 'PELORUS_ENVIRONMENT="KDE Plasma Desktop (Linux)"' >> ~/.config/selkies/selkies.env
-fi
-
-# Pelorus on/off. Disabled for Sway (no window backend for it); otherwise on unless the user passed PELORUS=...
+# Pelorus is now in-process. Preserve settings from the old env file and disable it for Sway.
+pelorus_enabled="${SELKIES_PELORUS:-${PELORUS:-$(config_value SELKIES_PELORUS PELORUS true)}}"
 if [ "$DESKTOP_ENV" = "sway" ]; then
-  if [ "${PELORUS:-}" = "true" ]; then
-    warn "Pelorus is not supported with Sway (its window backend only supports KDE and XFCE/Labwc) - disabling it."
+  if [ "${pelorus_enabled,,}" = "true" ]; then
+    warn "Pelorus has no window geometry with Sway in the selected nested desktop model; disabling it."
   fi
-  PELORUS=false
-elif [ -z "${PELORUS:-}" ]; then
-  PELORUS=true
+  pelorus_enabled=false
 fi
-export PELORUS
-sed -i '/^PELORUS=/d' ~/.config/selkies/selkies.env
-echo "PELORUS=$PELORUS" >> ~/.config/selkies/selkies.env
-echo "[INFO] PELORUS=$PELORUS (desktop: $DESKTOP_ENV)"
+config_set SELKIES_PELORUS "$pelorus_enabled"
+case "$DESKTOP_ENV" in
+  xfce) pelorus_environment='XFCE Desktop (Linux)' ;;
+  sway) pelorus_environment='Sway Desktop (Linux)' ;;
+  *) pelorus_environment='KDE Plasma Desktop (Linux)' ;;
+esac
+config_set_quoted SELKIES_PELORUS_ENVIRONMENT "$pelorus_environment"
 
-# Ensure critical ports and settings are present in existing configuration
+pelorus_provider="${SELKIES_PELORUS_PROVIDER:-$(config_value SELKIES_PELORUS_PROVIDER PELORUS_PROVIDER ollama)}"
+pelorus_endpoint="${SELKIES_PELORUS_ENDPOINT:-$(config_value SELKIES_PELORUS_ENDPOINT PELORUS_ENDPOINT http://localhost:11434/v1)}"
+if [[ "$pelorus_endpoint" == http://localhost:11434 || "$pelorus_endpoint" == http://localhost:11434/ ]]; then
+  pelorus_endpoint="${pelorus_endpoint%/}/v1"
+fi
+pelorus_model="${SELKIES_PELORUS_MODEL:-$(config_value SELKIES_PELORUS_MODEL PELORUS_MODEL gemma4:12b)}"
+pelorus_api_key="${SELKIES_PELORUS_API_KEY:-$(config_value SELKIES_PELORUS_API_KEY PELORUS_API_KEY '')}"
+config_set SELKIES_PELORUS_PROVIDER "$pelorus_provider"
+config_set SELKIES_PELORUS_ENDPOINT "$pelorus_endpoint"
+config_set SELKIES_PELORUS_MODEL "$pelorus_model"
+config_set_quoted SELKIES_PELORUS_API_KEY "$pelorus_api_key"
+
+# Migrate legacy ports and URL prefix to Selkies' own listeners.
+http_port="${SELKIES_PORT:-${CUSTOM_PORT:-}}"
+if [ -z "$http_port" ]; then
+  http_port="$(config_value CUSTOM_PORT '' '')"
+  if [ -z "$http_port" ]; then
+    http_port="$(config_value SELKIES_PORT '' '')"
+  fi
+  [ "$http_port" = "8082" ] && http_port=""
+  [ -n "$http_port" ] || http_port=3000
+fi
+https_port="${SELKIES_HTTPS_PORT:-${CUSTOM_HTTPS_PORT:-$(config_value SELKIES_HTTPS_PORT CUSTOM_HTTPS_PORT 3001)}}"
+config_set SELKIES_PORT "$http_port"
+config_set SELKIES_HTTPS_PORT "$https_port"
+subfolder="${SELKIES_SUBFOLDER:-${SUBFOLDER:-$(config_value SELKIES_SUBFOLDER SUBFOLDER '')}}"
+if [ "$subfolder" = "/" ]; then subfolder=""; fi
+if [ -n "$subfolder" ]; then
+  config_set SELKIES_SUBFOLDER "$subfolder"
+else
+  config_remove SELKIES_SUBFOLDER
+fi
+
+# Preserve the existing network policy while moving it from nginx to Selkies.
+disable_ipv6="${DISABLE_IPV6:-true}"
+if [ "$disable_ipv6" = "true" ]; then
+  config_set SELKIES_ADDR 0.0.0.0
+  config_remove SELKIES_PUBLIC
+else
+  config_set SELKIES_PUBLIC true
+  config_remove SELKIES_ADDR
+fi
+
+# Selkies 2.3.0's server owns TLS. Create the default certificate if needed.
+https_cert="${SELKIES_HTTPS_CERT:-$(config_value SELKIES_HTTPS_CERT '' /etc/ssl/certs/ssl-cert-snakeoil.pem)}"
+https_key="${SELKIES_HTTPS_KEY:-$(config_value SELKIES_HTTPS_KEY '' /etc/ssl/private/ssl-cert-snakeoil.key)}"
+if [ ! -f "$https_cert" ] || [ ! -f "$https_key" ]; then
+  if [ "$https_cert" = "/etc/ssl/certs/ssl-cert-snakeoil.pem" ] \
+     && [ "$https_key" = "/etc/ssl/private/ssl-cert-snakeoil.key" ]; then
+    sudo make-ssl-cert generate-default-snakeoil --force-overwrite
+  else
+    warn "Configured Selkies TLS certificate or key is missing: $https_cert / $https_key"
+  fi
+fi
+config_set SELKIES_HTTPS_CERT "$https_cert"
+config_set SELKIES_HTTPS_KEY "$https_key"
+
+# A password passed to setup is stored outside the unit file. Retain a previously
+# created password file for --services-only and routine reconfiguration runs.
+password_file="$HOME/.config/selkies/basic-auth-password"
+if [ -n "${PASSWORD:-}" ]; then
+  umask 077
+  printf '%s' "$PASSWORD" > "$password_file"
+  chmod 600 "$password_file"
+  config_set SELKIES_ENABLE_BASIC_AUTH true
+  config_set SELKIES_BASIC_AUTH_USER "$USER"
+  config_set SELKIES_BASIC_AUTH_PASSWORD_FILE "$password_file"
+elif [ -s "$password_file" ]; then
+  config_set SELKIES_ENABLE_BASIC_AUTH true
+  config_set SELKIES_BASIC_AUTH_USER "$USER"
+  config_set SELKIES_BASIC_AUTH_PASSWORD_FILE "$password_file"
+else
+  if [ "$LEGACY_NGINX_HTPASSWD" = "1" ] || [ -f /etc/nginx/.htpasswd ]; then
+    warn "The old nginx password hash cannot be reused. Basic authentication is disabled; rerun with PASSWORD=... to set a new password."
+  fi
+  config_set SELKIES_ENABLE_BASIC_AUTH false
+  config_remove SELKIES_BASIC_AUTH_USER
+  config_remove SELKIES_BASIC_AUTH_PASSWORD_FILE
+  rm -f /etc/nginx/.htpasswd
+fi
+
+# Keep the nested desktop on the capture compositor's second socket.
+config_set SELKIES_WAYLAND true
+config_set SELKIES_WAYLAND_SOCKET_INDEX 1
+config_set SELKIES_WM false
+config_set SELKIES_QUARANTINE_XDG off
+config_set WAYLAND_DISPLAY wayland-1
+config_set SELKIES_APP_WAYLAND_DISPLAY wayland-0
+config_set SELKIES_COMPUTER_USE_BIND "${SELKIES_COMPUTER_USE_BIND:-$(config_value SELKIES_COMPUTER_USE_BIND PIXELFLUX_CU 5000)}"
+cu_token="${SELKIES_COMPUTER_USE_TOKEN:-$(config_value SELKIES_COMPUTER_USE_TOKEN PIXELFLUX_CU_TOKEN '')}"
+if [ -z "$cu_token" ]; then
+  cu_token="$(openssl rand -hex 32)"
+  echo "[OK] Generated Selkies Computer Use token in ~/.config/selkies/selkies.env"
+fi
+config_set SELKIES_COMPUTER_USE_TOKEN "$cu_token"
+
+if [ "${SELKIES_FILE_TRANSFERS+x}" = "x" ]; then
+  file_transfers="$SELKIES_FILE_TRANSFERS"
+elif [ "$created_selkies_env" = "1" ] && config_has "$HOME/.config/selkies/selkies.env.bak" SELKIES_FILE_TRANSFERS; then
+  file_transfers="$(config_read "$HOME/.config/selkies/selkies.env.bak" SELKIES_FILE_TRANSFERS)"
+elif config_has "$HOME/.config/selkies/selkies.env" SELKIES_FILE_TRANSFERS; then
+  file_transfers="$(config_read "$HOME/.config/selkies/selkies.env" SELKIES_FILE_TRANSFERS)"
+elif config_has "$HOME/.config/selkies/selkies.env.bak" SELKIES_FILE_TRANSFERS; then
+  file_transfers="$(config_read "$HOME/.config/selkies/selkies.env.bak" SELKIES_FILE_TRANSFERS)"
+else
+  file_transfers=upload,download
+fi
+command_enabled="${SELKIES_COMMAND_ENABLED:-$(config_value SELKIES_COMMAND_ENABLED '' true)}"
+if [ "${HARDEN_DESKTOP:-false}" = "true" ]; then
+  file_transfers=""
+  command_enabled=false
+fi
+config_set SELKIES_FILE_TRANSFERS "$file_transfers"
+config_set SELKIES_COMMAND_ENABLED "$command_enabled"
+config_set SELKIES_ENABLE_DUAL_MODE false
+config_set SELKIES_UI_ICON /usr/share/selkies/www/icon.png
+
 for cfg_line in \
-    "CUSTOM_WS_PORT=8082" \
-    "SELKIES_PORT=8082" \
-    "SELKIES_COMPUTER_USE_BIND=5000" \
-    "SELKIES_APP_WAYLAND_DISPLAY=wayland-0" \
-    "SELKIES_COMMAND_ENABLED=true" \
-    "SELKIES_ENABLE_DUAL_MODE=false" \
+    "SELKIES_ENCODER=h264enc" \
+    "SELKIES_FRAMERATE=60" \
+    "SELKIES_ENABLE_RESIZE=true" \
+    "SELKIES_INTERPOSER=/usr/lib/selkies_input_interposer.so" \
+    "SELKIES_WEBCAM_INTERPOSER=/usr/lib/selkies_v4l2_interposer.so" \
+    "FAKE_UDEV_LIB=/opt/lib/libudev.so.1.0.0-fake" \
+    "SELKIES_ALLOWED_ORIGINS=*" \
     "XKB_DEFAULT_LAYOUT=pl" \
     "XKB_DEFAULT_MODEL=pc105" \
     "LANG=pl_PL.UTF-8" \
     "LC_ALL=pl_PL.UTF-8"; do
   cfg_key="${cfg_line%%=*}"
-  if ! grep -q "^${cfg_key}=" ~/.config/selkies/selkies.env; then
-    echo "$cfg_line" >> ~/.config/selkies/selkies.env
+  if [ -z "$(config_read "$HOME/.config/selkies/selkies.env" "$cfg_key")" ]; then
+    config_set "$cfg_key" "${cfg_line#*=}"
   fi
 done
 
-lxc_title_sed=$(printf '%s' "$LXC_TITLE" | sed 's/[&|\\]/\\&/g')
-for title_key in TITLE SELKIES_UI_TITLE; do
-  if ! grep -q "^${title_key}=" ~/.config/selkies/selkies.env; then
-    echo "${title_key}=\"${LXC_TITLE}\"" >> ~/.config/selkies/selkies.env
-  elif grep -qE "^${title_key}=\"?\"?\$" ~/.config/selkies/selkies.env; then
-    sed -i "s|^${title_key}=.*|${title_key}=\"${lxc_title_sed}\"|" ~/.config/selkies/selkies.env
-  fi
+for legacy_key in CUSTOM_WS_PORT CUSTOM_PORT CUSTOM_HTTPS_PORT SUBFOLDER DASHBOARD DISABLE_IPV6 \
+  HARDEN_DESKTOP PELORUS PELORUS_PORT PELORUS_ENVIRONMENT PELORUS_PROVIDER PELORUS_ENDPOINT \
+  PELORUS_MODEL PELORUS_API_KEY PIXELFLUX_WAYLAND PIXELFLUX_CU PIXELFLUX_CU_TOKEN \
+  DISABLE_ZINK ROOT_PATH TITLE; do
+  config_remove "$legacy_key"
 done
+chmod 600 ~/.config/selkies/selkies.env
+printf '[INFO] Selkies configuration migrated: HTTP %s, HTTPS %s, Pelorus %s.\n' \
+  "$http_port" "$https_port" "$pelorus_enabled"
 
-# Generate PIXELFLUX_CU_TOKEN if missing or empty (required by Pixelflux 2.2+ and Pelorus 0.2.4+)
-current_cu_token=$(grep "^PIXELFLUX_CU_TOKEN=" ~/.config/selkies/selkies.env 2>/dev/null | cut -d= -f2- | tr -d ' "\r' || true)
-if [ -z "$current_cu_token" ]; then
-  cu_token="$(openssl rand -hex 32)"
-  sed -i '/^PIXELFLUX_CU_TOKEN=/d' ~/.config/selkies/selkies.env
-  echo "PIXELFLUX_CU_TOKEN=$cu_token" >> ~/.config/selkies/selkies.env
-  echo "[OK] Generated PIXELFLUX_CU_TOKEN in ~/.config/selkies/selkies.env"
-fi
-echo "[INFO] Verified and synchronized ~/.config/selkies/selkies.env configuration."
+# Stop and remove any legacy nginx site; Selkies now serves the web client and TLS directly.
+sudo systemctl disable --now nginx 2>/dev/null || true
+sudo rm -f /etc/nginx/sites-enabled/default /etc/nginx/sites-available/default /etc/nginx/.htpasswd
 
 # 14. Configure PulseAudio services (null-sinks)
 echo "--- Configuring PulseAudio ---"
@@ -1245,14 +1362,13 @@ sudo systemctl --global mask "${PW_UNITS[@]}" 2>/dev/null || warn "Failed to mas
 systemctl --user stop "${PW_UNITS[@]}" 2>/dev/null || true
 echo "[OK] PipeWire masked - PulseAudio remains the only sound server."
 
-# 16. Run Nginx and Selkies initialization scripts
-echo "--- Initializing Nginx and Selkies configuration ---"
-export CUSTOM_WS_PORT="${CUSTOM_WS_PORT:-8082}"
-configured_title=$(grep "^TITLE=" ~/.config/selkies/selkies.env 2>/dev/null | cut -d= -f2- | tr -d '"\r' || true)
-[ -n "$configured_title" ] && LXC_TITLE="$configured_title"
-export LXC_TITLE
-sudo --preserve-env=PASSWORD,CUSTOM_PORT,CUSTOM_HTTPS_PORT,CUSTOM_WS_PORT,SUBFOLDER,DASHBOARD,DISABLE_IPV6,SELKIES_FILE_TRANSFERS,HARDEN_DESKTOP,PELORUS,SELKIES_ROOTFS,SELKIES_IMAGE,SELKIES_TAG,LXC_TITLE bash 01-init-nginx.sh
-sudo --preserve-env=LXC_TITLE bash 02-init-selkies-config.sh
+# 16. Prepare mapped input devices (formerly handled by 02-init-selkies-config.sh)
+echo "--- Preparing mapped gamepad input devices ---"
+sudo mkdir -pm1777 /dev/input
+for i in 0 1 2 3; do
+  [ -e "/dev/input/js$i" ] && sudo chmod 777 "/dev/input/js$i" 2>/dev/null || true
+  [ -e "/dev/input/event$((1000 + i))" ] && sudo chmod 777 "/dev/input/event$((1000 + i))" 2>/dev/null || true
+done
 
 # 17. Remove temporary udocker container and (unless kept) image + unused layers
 udocker rm selkies_tmp 2>/dev/null || true
@@ -1276,9 +1392,14 @@ fi
 
 fi  # end of !SERVICES_ONLY block
 
-# 18. Install systemd user units
+# 18. Install the systemd user unit
 echo "--- Installing systemd units for user session ---"
 mkdir -p ~/.config/systemd/user
+
+# The Selkies session launcher now owns both streaming and desktop lifecycles.
+systemctl --user stop selkies.service 2>/dev/null || true
+systemctl --user disable --now desktop.service 2>/dev/null || true
+rm -f ~/.config/systemd/user/desktop.service
 
 # Remove legacy xvfb service if previously active
 if systemctl --user is-active --quiet xvfb 2>/dev/null || systemctl --user is-enabled --quiet xvfb 2>/dev/null; then
@@ -1286,7 +1407,7 @@ if systemctl --user is-active --quiet xvfb 2>/dev/null || systemctl --user is-en
 fi
 rm -f ~/.config/systemd/user/xvfb.service
 
-cp selkies.service desktop.service ~/.config/systemd/user/
+cp selkies.service ~/.config/systemd/user/selkies.service
 
 # 19. Enable and start systemd user services
 # Re-verify the session right before using systemctl --user
@@ -1299,12 +1420,14 @@ sudo systemctl --global mask pipewire.service pipewire.socket wireplumber.servic
 
 systemctl --user daemon-reexec
 systemctl --user daemon-reload
-systemctl --user enable --now pulseaudio selkies desktop
+systemctl --user enable --now pulseaudio selkies
 
 echo "=== Installation completed successfully! ($(date -Is)) ==="
 echo "Installation log saved to: $INSTALL_LOG"
 echo "Access URLs:"
 echo "  Desktop: https://<container_ip>:3001/ or http://<container_ip>:3000/"
-[ "${PELORUS:-true}" = "true" ] && echo "  Pelorus AI: https://<container_ip>:3001/pelorus/"
+if [ "$(config_read "$HOME/.config/selkies/selkies.env" SELKIES_PELORUS)" = "true" ]; then
+  echo "  Pelorus AI: https://<container_ip>:3001/pelorus/"
+fi
 echo
-echo "Check services:  systemctl --user status pulseaudio selkies desktop"
+echo "Check services:  systemctl --user status pulseaudio selkies"

@@ -11,6 +11,9 @@ if [ -f "${HOME}/.config/selkies/selkies.env" ]; then
   set +a
 fi
 
+# Pelorus runs inside the Selkies server in 2.3.0; retain the old name only as a migration fallback.
+PELORUS="${SELKIES_PELORUS:-${PELORUS:-false}}"
+
 # Default keyboard layout and UTF-8 locale (overridable via selkies.env)
 export XKB_DEFAULT_LAYOUT="${XKB_DEFAULT_LAYOUT:-pl}"
 export XKB_DEFAULT_MODEL="${XKB_DEFAULT_MODEL:-pc105}"
@@ -29,13 +32,8 @@ export TITLE="${TITLE:-${_HOST_TITLE:-Selkies}}"
 export SELKIES_UI_TITLE="${SELKIES_UI_TITLE:-$TITLE}"
 unset _HOST_TITLE
 
-# 1. Re-exec within a private D-Bus session if not already in one
-if [ -z "${SELKIES_DBUS_SESSION}" ]; then
-  export SELKIES_DBUS_SESSION=1
-  exec dbus-run-session bash "$0" "$@"
-fi
-
-# 2. Wait for Pixelflux Wayland socket (wayland-1)
+# Selkies session starts this desktop on the shared systemd user bus.
+# 1. Wait for Pixelflux Wayland socket (wayland-1)
 SOCKET_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
 PIXELFLUX_SOCKET="${SOCKET_DIR}/${WAYLAND_DISPLAY:-wayland-1}"
 if [ -z "${SELKIES_JS_SOCKET_PATH}" ] && [ -n "${SOCKET_DIR}" ]; then
@@ -94,9 +92,9 @@ DESKTOP_ENVIRONMENT="${DESKTOP_ENVIRONMENT:-kde}"
 DESKTOP_ENV_LOWER="${DESKTOP_ENVIRONMENT,,}"
 echo "[selkies-session] Target desktop environment: ${DESKTOP_ENV_LOWER}"
 
-# Pelorus has no window backend for Sway (only KWin and Labwc), so never start it there
+# Keep Pelorus disabled for Sway in the preserved nested desktop model.
 if [ "${DESKTOP_ENV_LOWER}" = "sway" ] && [ "${PELORUS,,}" = "true" ]; then
-  echo "[selkies-session] Pelorus is not supported with Sway - not starting it (set PELORUS=false in selkies.env)"
+  echo "[selkies-session] Pelorus is disabled for Sway (set SELKIES_PELORUS=false in selkies.env)"
   PELORUS=false
 fi
 
@@ -575,10 +573,9 @@ for polkit_agent in \
   fi
 done
 
-# 7. Pelorus & Accessibility initialization
-PELORUS_PID=""
+# 7. Accessibility initialization for in-process Pelorus
 if [ "${PELORUS,,}" = "true" ]; then
-  echo "[selkies-session] Initializing accessibility and Pelorus AI navigator..."
+  echo "[selkies-session] Initializing accessibility for in-process Pelorus..."
 
   # Enable accessibility property on D-Bus
   dbus-send --session --dest=org.a11y.Bus --type=method_call \
@@ -595,28 +592,6 @@ if [ "${PELORUS,,}" = "true" ]; then
     done
   fi
 
-  # Start Pelorus AI navigator
-  PELORUS_BIN=""
-  if [ -x /usr/local/bin/pelorus ]; then
-    PELORUS_BIN="/usr/local/bin/pelorus"
-  elif [ -x /lsiopy/bin/pelorus ]; then
-    PELORUS_BIN="/lsiopy/bin/pelorus"
-  elif command -v pelorus >/dev/null 2>&1; then
-    PELORUS_BIN="$(command -v pelorus)"
-  fi
-
-  if [ -n "$PELORUS_BIN" ]; then
-    "$PELORUS_BIN" > /tmp/pelorus.log 2>&1 &
-    PELORUS_PID=$!
-    sleep 1
-    if kill -0 "$PELORUS_PID" 2>/dev/null; then
-      echo "[selkies-session] Pelorus started on port ${PELORUS_PORT:-5100} (PID: $PELORUS_PID)"
-    else
-      echo "[selkies-session] Warning: Pelorus exited prematurely, inspect /tmp/pelorus.log" >&2
-    fi
-  else
-    echo "[selkies-session] Warning: pelorus executable not found in PATH or /lsiopy/bin" >&2
-  fi
 fi
 
 # 8. Start primary Desktop Session
@@ -676,4 +651,3 @@ wait "${SESSION_PID}"
 echo "[selkies-session] Desktop session terminated, cleaning up..."
 kill "${COMPOSITOR_PID}" 2>/dev/null || true
 [ -L "${SOCKET_DIR}/wayland-0" ] && rm -f "${SOCKET_DIR}/wayland-0"
-[ -n "${PELORUS_PID}" ] && kill "${PELORUS_PID}" 2>/dev/null || true

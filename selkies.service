@@ -1,19 +1,19 @@
 [Unit]
-Description=Selkies WebRTC streaming service (Wayland mode)
+Description=Selkies streaming and desktop session (Wayland)
 Requires=pulseaudio.service
 After=pulseaudio.service
 
 [Service]
-ExecStart=/lsiopy/bin/selkies --addr=localhost --port=8082 --mode=websockets
-WorkingDirectory=/lsiopy
+ExecStart=/opt/selkies/bin/selkies session --host --wayland-session=/usr/local/bin/selkies-startwm-wayland.sh
+WorkingDirectory=%h
 Restart=always
 RestartSec=3
+TimeoutStopSec=20
 EnvironmentFile=-%h/.config/selkies/selkies.env
-Environment=LD_PRELOAD=/usr/lib/selkies_input_interposer.so:/opt/lib/libudev.so.1.0.0-fake
-Environment=PULSE_RUNTIME_PATH=%t/pulse
-Environment=VIRTUAL_ENV=/lsiopy
+Environment=DBUS_SESSION_BUS_ADDRESS=unix:path=%t/bus
+Environment=PULSE_SERVER=unix:%t/pulse/native
 Environment=BWRAP=%h/.local/bin/bwrap
-Environment=PATH=%h/.local/bin:/lsiopy/bin:/usr/local/bin:/usr/bin:/bin
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
 
 [Install]
 WantedBy=default.target

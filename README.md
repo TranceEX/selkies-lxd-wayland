@@ -21,7 +21,7 @@ Supports **KDE Plasma**, **XFCE**, and **Sway**, running under native `systemd -
   - **XFCE**: Uses **Labwc** (wlroots-based stacking compositor) nested client on `wayland-1`, hosting the application socket and XWayland.
   - **Sway**: Uses **Sway** (wlroots-based i3-compatible tiling compositor) nested client on `wayland-1`, hosting the application socket and XWayland. Ships with a **Waybar** top bar and a clickable **Menu** launcher (`wofi`).
   - The application socket is normally `wayland-0`. wlroots compositors (Sway, Labwc) pick the first free `wayland-N` name themselves, so the session script detects the real name and, if it differs, links `wayland-0` to it (see [Nested compositor socket](#nested-compositor-socket)).
-- **Pelorus AI Navigation Agent** (KDE Plasma and XFCE only): Integrated FastAPI agent (port 5100, reverse-proxied at `/pelorus/`), reading window states and accessibility trees via AT-SPI2 / D-Bus and executing actions through Pixelflux's token-authenticated Computer Use API (port 5000). Pelorus lists and closes windows through KWin (D-Bus) or Labwc (IPC socket) and has no backend for Sway, so **it is not installed or started when Sway is selected** (see [Sway desktop notes](#sway-desktop-notes)).
+- **In-process Pelorus AI navigation**: Selkies 2.3.0 serves Pelorus at `/pelorus/` and `/api/pelorus` on the desktop listener and uses AT-SPI2 / D-Bus plus the Computer Use API. With the preserved nested desktop model (`SELKIES_WM=false`), Pelorus does not receive window geometry; it remains available for screenshots and accessibility. It is disabled for Sway.
 - **Proxmox & LXD Native**: Runs as an unprivileged or privileged LXC container; handles `systemd --user` sessions automatically even when initiated via `pct enter` or `su`.
 - **Hardware GPU Acceleration & Video Decoding**:
   - Automatic `/dev/dri` device verification (`video` and `render` group IDs).
@@ -37,65 +37,32 @@ Supports **KDE Plasma**, **XFCE**, and **Sway**, running under native `systemd -
 ## Architecture Overview
 
 ```
-                        +---------------------------------------+
-                        |           Web Browser Client          |
-                        | (Selkies WebRTC / Nginx HTTPS :3001)  |
-                        +-------------------+-------------------+
-                                            |
-                                            v
-+---------------------------------------------------------------------------------------+
-| LXC Container                                                                         |
-|                                                                                       |
-|   +-------------------------------------------------------------------------------+   |
-|   | Nginx Reverse Proxy (Port 3000 HTTP / 3001 HTTPS)                             |   |
-|   |  - /           -> Selkies Web Client & WebSockets (:8082)                     |   |
-|   |  - /pelorus/   -> Pelorus AI Interface (:5100)                                |   |
-|   +---------------------------------------+---------------------------------------+   |
-|                                           |                                           |
-|   +---------------------------------------v---------------------------------------+   |
-|   | Selkies Streaming Daemon (Pixelflux / Smithay)                                |   |
-|   |  - WebRTC / WebSocket video & audio streamer (:8082)                          |   |
-|   |  - Provides root Wayland compositor socket: wayland-1                         |   |
-|   |  - Computer Use (CU) API (:5000) protected by PIXELFLUX_CU_TOKEN              |   |
-|   +---------------------------------------+---------------------------------------+   |
-|                                           | (Wayland socket: wayland-1)               |
-|   +---------------------------------------v---------------------------------------+   |
-|   | Nested Desktop Compositor (wayland-0 or symlink)                              |   |
-|   |  - KDE: KWin Wayland (kwin-xwayland.py)                                       |   |
-|   |  - XFCE: Labwc (wlroots)                                                      |   |
-|   |  - Sway: Sway (wlroots) + Waybar / wofi launcher                              |   |
-|   |  - XWayland compatibility layer for legacy X11 applications                   |   |
-|   +-------------------+-----------------------------------+-----------------------+   |
-|                       |                                   |                           |
-|   +-------------------v--------------------+  +-----------v-----------------------+   |
-|   | Desktop Applications & User Session    |  | Pelorus AI Agent (:5100)          |   |
-|   |  - KDE Plasma (plasmashell) / XFCE4    |  |  - Accessibility Tree (AT-SPI2)   |   |
-|   |  - Google Chrome / Firefox / foot      |  |  - Dispatches actions to :5000    |   |
-|   |  - proot-apps (user space packages)    |  |  - LLM: Ollama / OpenAI / Gemini  |   |
-|   +----------------------------------------+  +-----------------------------------+   |
-|                                                                                       |
-|   +-------------------------------------------------------------------------------+   |
-|   | Audio Daemon (PulseAudio)                                                     |   |
-|   |  - Virtual null-sinks: output (sink) and input (source)                       |   |
-|   +-------------------------------------------------------------------------------+   |
-+---------------------------------------------------------------------------------------+
+Browser ── HTTP :3000 / HTTPS :3001 ── Selkies 2.3.0
+                                         ├─ embedded web client and WebSockets
+                                         ├─ Pelorus UI/API (when enabled)
+                                         ├─ Pixelflux Wayland compositor (:5000 Computer Use API)
+                                         └─ nested KDE / XFCE+Labwc / Sway desktop
+                                              └─ applications and XWayland
+
+systemd --user: selkies.service runs `selkies session --host`
+                PulseAudio provides virtual output/input devices
 ```
 
----
+Selkies serves the browser client, HTTPS, WebSockets, and Pelorus directly. Nginx is not used.
 
 ## Requirements & Prerequisites
 
 ### 1. Supported Operating Systems & Selkies Images
 
-The installer detects the OS automatically from `/etc/os-release` and selects the matching dedicated LinuxServer.io Selkies base image. Only the following combinations are supported:
+The installer detects the OS automatically from `/etc/os-release` and selects the matching LinuxServer.io Selkies 2.3.0 image. Only the following combinations are supported:
 
 | OS | Selkies Image |
 |---|---|
-| **Debian 13 (Trixie)** | `lsiobase/selkies:debiantrixie-60ce2ea6-ls152` |
-| **Ubuntu 26.04 LTS (Resolute Raccoon)** | `lsiobase/selkies:ubunturesolute-87420d8d-ls41` |
+| **Debian 13 (Trixie)** | `lsiobase/selkies:debiantrixie-beebdfae-ls155` |
+| **Ubuntu 26.04 LTS (Resolute Raccoon)** | `lsiobase/selkies:ubunturesolute-ecbf2e50-ls62` |
 
 > [!NOTE]
-> Any other OS version causes an immediate error with a list of supported systems. You can override the auto-detected image by passing `SELKIES_IMAGE=<tag>` as an environment variable.
+> Any other OS version causes an immediate error with a list of supported systems. You can override the auto-detected image by passing `SELKIES_IMAGE=<image:tag>` as an environment variable.
 
 ### 2. Supported Environments
 - **Host**: Proxmox VE, LXD, or vanilla LXC.
@@ -136,7 +103,7 @@ If GPU passthrough is desired:
   dev1: /dev/dri/card0,gid=<video gid>
   ```
 - The installer automatically validates `/dev/dri` permissions and GID mapping during installation.
-- Switch to GPU rendering by setting `KWIN_COMPOSE=O2` in `~/.config/selkies/selkies.env`, then `systemctl --user restart selkies desktop`. For Sway and Labwc this only means that `WLR_RENDERER=pixman` is no longer forced; wlroots then selects the GPU renderer itself. You can pin the device with `WLR_RENDER_DRM_DEVICE=/dev/dri/renderD128`.
+- Switch to GPU rendering by setting `KWIN_COMPOSE=O2` in `~/.config/selkies/selkies.env`, then `systemctl --user restart selkies`. For Sway and Labwc this only means that `WLR_RENDERER=pixman` is no longer forced; wlroots then selects the GPU renderer itself. You can pin the device with `WLR_RENDER_DRM_DEVICE=/dev/dri/renderD128`.
 - Verify that the compositor uses the GPU (Sway example):
   ```bash
   ls -l /proc/$(pgrep -x sway)/fd | grep dri
@@ -153,21 +120,14 @@ KWin can be given a fixed socket name, but wlroots compositors (Sway, Labwc) tak
 3. exports the real name as `WAYLAND_DISPLAY` for the session, and
 4. if the name differs from `SELKIES_APP_WAYLAND_DISPLAY`, creates a symlink `wayland-0 -> wayland-N` (removed again when the session ends).
 
-You will see this in `journalctl --user -u desktop`, e.g. `Nested compositor listens on wayland-2 (expected wayland-0); linking wayland-0 -> wayland-2`, and `ls -l "$XDG_RUNTIME_DIR"/wayland-*` shows the symlink.
+You will see this in `journalctl --user -u selkies`, e.g. `Nested compositor listens on wayland-2 (expected wayland-0); linking wayland-0 -> wayland-2`, and `ls -l "$XDG_RUNTIME_DIR"/wayland-*` shows the symlink.
 
 ### Sway desktop notes
 
-- Sway is a tiling compositor and has no start menu by design. The generated setup provides a **Waybar** top bar with a **Menu** button (`wofi --show drun`); `Super+D` opens the same launcher and `Super+Enter` opens `foot`. If your browser or OS captures the `Super` key, use the Menu button or change `set $mod Mod4` to `Mod1` (Alt) in `~/.config/sway/config`.
-- `~/.config/sway/config`, `~/.config/waybar/config.jsonc` and `~/.config/waybar/style.css` are only created when they do not exist yet, so your own changes are never overwritten. To regenerate the defaults, move them aside and restart the session:
-  ```bash
-  mv ~/.config/sway/config ~/.config/sway/config.bak
-  mv ~/.config/waybar ~/.config/waybar.bak
-  systemctl --user restart desktop
-  ```
-- If the `sway-backgrounds` wallpaper is not installed, a solid background colour is used instead.
-- **Pelorus is not available with Sway.** Its window backend (`desktop.py`) only knows KWin (via `qdbus6`) and Labwc (via `labwc.sock`), so on Sway `/api/windows` fails. With `DESKTOP_ENVIRONMENT=sway` the installer therefore skips Pelorus completely: no `/usr/local/bin/pelorus` link, no `/config/agent`, `PELORUS=false` in `selkies.env`, no `/pelorus/` route in Nginx, and the session script does not start it. (The Python package itself ships inside the `/lsiopy` virtualenv of the Selkies image and stays there unused.) The Pixelflux Computer Use API on port 5000 is unaffected.
-- Switching an existing Sway installation: re-run `bash setup.sh sway` (or set `PELORUS=false` in `~/.config/selkies/selkies.env`, re-run `bash 01-init-nginx.sh` with `PELORUS=false` and `systemctl --user restart desktop`).
-- Switching from Sway back to KDE/XFCE: re-run `setup.sh` for that desktop; `PELORUS` is set to `true` again unless you pass `PELORUS=false` yourself.
+- Sway is a tiling compositor. The generated setup provides a Waybar top bar with a **Menu** button (`wofi --show drun`); `Super+D` opens the same launcher and `Super+Enter` opens `foot`.
+- The installer preserves existing Sway configuration and disables Pelorus for Sway.
+- The nested desktop model is retained for KDE, XFCE, and Sway. Selkies 2.3.0's in-process Pelorus therefore has no window geometry in these sessions; its page, screenshots, and accessibility tree remain available where Pelorus is enabled.
+- To change desktop environment, rerun `bash setup.sh kde|xfce|sway`.
 
 ---
 
@@ -243,22 +203,27 @@ bash setup.sh --no-cleanup
 | `--no-cleanup` | Skips automatic removal of previous Selkies components during reinstallation or update. |
 
 #### Supported Environment Variables:
+
 | Variable | Default | Description |
 |---|---|---|
 | `DESKTOP_ENV` | `kde` | Target desktop environment (`kde`, `xfce`, or `sway`). |
 | `INSTALL_CHROME` | `no` | Install Google Chrome (`yes` or `no`). |
-| `SELKIES_ONLY` | `0` | Installs Selkies only without installing desktop environment packages (equivalent to `--selkies-only`). |
-| `PACKAGES_ONLY` | `0` | Installs only system packages and dependencies (equivalent to `--packages-only`). |
-| `SERVICES_ONLY` | `0` | Configures only services and environment files, skipping package installations (equivalent to `--services-only`). |
-| `SKIP_CLEANUP` | `0` | Skips automatic removal of previous Selkies components during update (equivalent to `--no-cleanup`). |
-| `PASSWORD` | *(empty)* | Sets HTTP Basic Authentication password for Nginx web access. |
-| `SETUP_USER` | *(auto)* | Target username when script is executed as `root` (e.g. from `pct enter`). |
-| `CUSTOM_PORT` | `3000` | Nginx HTTP port. |
-| `CUSTOM_HTTPS_PORT` | `3001` | Nginx HTTPS port. |
-| `CUSTOM_WS_PORT` | `8082` | Selkies backend WebSocket port. |
-| `SUBFOLDER` | `/` | Web application root subfolder. |
-| `DISABLE_IPV6` | `true` | Disables IPv6 listener in Nginx. |
-| `PELORUS` | `true` | Enables Pelorus AI navigation server. Forced to `false` for Sway (unsupported). |
+| `SELKIES_ONLY` | `0` | Use an already installed desktop without installing desktop packages. |
+| `PACKAGES_ONLY` | `0` | Install system packages only. |
+| `SERVICES_ONLY` | `0` | Reconfigure services without installing packages or the image. |
+| `SKIP_CLEANUP` | `0` | Preserve existing installed components during reconfiguration. |
+| `PASSWORD` | *(empty)* | Sets Selkies HTTP Basic Authentication; stored in a mode-0600 password file. |
+| `SETUP_USER` | *(auto)* | Target username when setup is run as root. |
+| `CUSTOM_PORT` | `3000` | Legacy alias for the direct Selkies HTTP listener. |
+| `CUSTOM_HTTPS_PORT` | `3001` | Legacy alias for the direct Selkies HTTPS listener. |
+| `DISABLE_IPV6` | `true` | Preserves the old bind policy: true binds Selkies to IPv4 (`0.0.0.0`), false uses the public dual-stack listener. |
+| `SELKIES_PORT` | `3000` | HTTP listener port. |
+| `SELKIES_HTTPS_PORT` | `3001` | HTTPS listener port. |
+| `SUBFOLDER` | *(unset)* | Legacy alias for `SELKIES_SUBFOLDER`, the optional application URL prefix. |
+| `SELKIES_PELORUS` | `true` | Enables the in-process Pelorus feature; forced off for Sway. |
+| `HARDEN_DESKTOP` | `false` | Disables file transfers and web command execution when true. |
+| `SELKIES_FILE_TRANSFERS` | `upload,download` | Selects enabled file transfer actions. |
+| `SELKIES_IMAGE` | OS-specific 2.3.0 image | Override the image selected for the detected OS. |
 
 ---
 
@@ -308,48 +273,45 @@ The environment comes pre-configured with [proot-apps](https://github.com/linuxs
 
 ## Configuration (`~/.config/selkies/selkies.env`)
 
-User configuration is managed in `~/.config/selkies/selkies.env`. Changes take effect after restarting user services (`systemctl --user restart selkies desktop`).
+The installer migrates existing settings and preserves unrelated values. Changes take effect after restarting `selkies.service`.
 
 ### Core Variables
 
 | Section | Variable | Default | Description |
 |---|---|---|---|
-| **Compositor** | `DESKTOP_ENVIRONMENT` | `kde` | Desktop session: `kde` (KDE Plasma), `xfce` (XFCE + Labwc) or `sway` (Sway + Waybar). |
-| | `KWIN_COMPOSE` | `Q` | Compositor backend: `Q` (software rendering via QPainter/pixman) or `O2` (OpenGL for GPU passthrough). For Sway/Labwc, `Q` sets `WLR_RENDERER=pixman`. |
-| | `PIXELFLUX_WAYLAND` | `true` | Enables Smithay Wayland compositor inside Pixelflux. |
-| | `WAYLAND_DISPLAY` | `wayland-1` | Socket hosted by Pixelflux for nested compositor clients. |
-| | `SELKIES_APP_WAYLAND_DISPLAY` | `wayland-0` | Socket of the nested compositor (KWin / Labwc / Sway) used by Selkies for input and clipboard. If the compositor picks another name, the session script symlinks it to this one. |
-| **Streaming** | `CUSTOM_WS_PORT` / `SELKIES_PORT` | `8082` | WebSocket port used by Selkies daemon and Nginx proxy. |
-| | `SELKIES_ENCODER` | `h264enc` | Video encoder (`h264enc`, `h265enc`, `vp8enc`, `vp9enc`, `av1enc`, `jpeg`). |
+| **Desktop** | `DESKTOP_ENVIRONMENT` | `kde` | `kde`, `xfce`, or `sway`. |
+| | `SELKIES_WM` | `false` | Keeps the repository's nested desktop session. Pelorus consequently has no window geometry. |
+| | `SELKIES_WAYLAND` | `true` | Enables Selkies' Wayland backend. |
+| | `SELKIES_WAYLAND_SOCKET_INDEX` | `1` | Uses the capture socket at `wayland-1`; `wayland-0` remains available to the nested desktop. |
+| | `SELKIES_APP_WAYLAND_DISPLAY` | `wayland-0` | Nested desktop socket used by Selkies input and clipboard routing. |
+| **HTTP/HTTPS** | `SELKIES_PORT` | `3000` | Direct HTTP listener. |
+| | `SELKIES_HTTPS_PORT` | `3001` | Direct HTTPS listener. |
+| | `SELKIES_HTTPS_CERT` / `SELKIES_HTTPS_KEY` | snakeoil certificate | TLS certificate and private key paths. |
+| | `SELKIES_SUBFOLDER` | *(unset)* | Optional URL prefix, for example `/desktop`. |
+| | `SELKIES_ENABLE_BASIC_AUTH` | `false` | Enabled by setup when a password is supplied or a managed password file exists. |
+| **Streaming** | `SELKIES_ENCODER` | `h264enc` | Video encoder. |
 | | `SELKIES_FRAMERATE` | `60` | Target stream frame rate. |
-| | `SELKIES_COMMAND_ENABLED` | `true` | Enables WebSocket commands required for Selkies 2.2+ sidebar launcher. |
-| **Pelorus AI** | `PELORUS` | `true` | Activates Pelorus AI navigator and UI. KDE and XFCE only; `setup.sh` sets it to `false` for Sway. |
-| | `PELORUS_PORT` | `5100` | Port for Pelorus FastAPI server. |
-| | `PIXELFLUX_CU` | `5000` | Pixelflux Computer Use API port. |
-| | `PIXELFLUX_CU_TOKEN` | *(auto-generated)* | 32-byte secret Bearer token protecting the Computer Use API. |
-| | `PELORUS_PROVIDER` | `ollama` | Default LLM provider (`ollama`, OpenAI-compatible, or `gemini`). |
-| | `PELORUS_ENDPOINT` | `http://localhost:11434` | Endpoint URL for the LLM provider. |
-| | `PELORUS_MODEL` | `gemma4:12b` | Model name. |
-| | `PELORUS_API_KEY` | `""` | Optional LLM API key. |
-
-Pelorus agent runtime settings can also be modified in `/config/agent/config.toml` or via the web UI at `/pelorus/`.
+| | `SELKIES_FILE_TRANSFERS` | `upload,download` | Enables file transfers in the web client. |
+| | `SELKIES_COMMAND_ENABLED` | `true` | Enables the Apps/Launcher sidebar commands. |
+| **Pelorus** | `SELKIES_PELORUS` | `true` | Enables Pelorus within the Selkies process; disabled for Sway. |
+| | `SELKIES_PELORUS_PROVIDER` / `SELKIES_PELORUS_ENDPOINT` | Ollama / `http://localhost:11434/v1` | LLM provider configuration. |
+| | `SELKIES_PELORUS_MODEL` / `SELKIES_PELORUS_API_KEY` | `gemma4:12b` / empty | Model and optional provider credential. |
+| **Computer Use** | `SELKIES_COMPUTER_USE_BIND` | `5000` | Computer Use API bind port. |
+| | `SELKIES_COMPUTER_USE_TOKEN` | *(auto-generated)* | Bearer token protecting Computer Use. |
 
 ---
 
 ## Security Notice
 
-> [!WARNING]
-> - The **Pelorus** agent listens on port `5100` without upstream authentication.
-> - The **Pixelflux Computer Use API** listens on port `5000` and allows simulated mouse and keyboard input and screen scraping. It is guarded by `PIXELFLUX_CU_TOKEN`.
-> - **Do not expose ports 5000 or 5100 to public networks.**
+- Selkies serves the desktop over HTTP and HTTPS directly. Set `PASSWORD` during setup to enable HTTP Basic Authentication.
+- The **Computer Use API** on port `5000` permits simulated input and screen capture and is protected by `SELKIES_COMPUTER_USE_TOKEN`. Do not expose it directly to untrusted networks.
+- HTTPS uses a self-signed snakeoil certificate by default; configure `SELKIES_HTTPS_CERT` and `SELKIES_HTTPS_KEY` to use your own certificate.
 
-### Recommended Security Practices:
-1. Access the desktop and Pelorus strictly through Nginx over HTTPS (`https://<container_ip>:3001/` and `https://<container_ip>:3001/pelorus/`).
-2. Secure web access with HTTP Basic Authentication during setup:
-   ```bash
-   PASSWORD='YourStrongPassword' bash setup.sh
-   ```
-3. Secure LLM provider credentials stored in `/config/agent/config.toml` by maintaining strict file permissions (`chmod 600`).
+Recommended setup:
+
+```bash
+PASSWORD='YourStrongPassword' bash setup.sh
+```
 
 ---
 
@@ -374,7 +336,6 @@ This maps `/dev/input/js0-3` and `/dev/input/event1000-1003` into the container 
 | **Selkies Desktop (HTTPS)** | `https://<container_ip>:3001/` |
 | **Selkies Desktop (HTTP)** | `http://<container_ip>:3000/` |
 | **Pelorus AI Navigator** | `https://<container_ip>:3001/pelorus/` |
-| **Pelorus FastAPI Documentation** | `https://<container_ip>:3001/pelorus/docs` |
 
 ---
 
@@ -383,59 +344,28 @@ This maps `/dev/input/js0-3` and `/dev/input/event1000-1003` into the container 
 ### Service Verification Commands
 
 ```bash
-# 1. Check status of systemd user services
-systemctl --user status selkies desktop pulseaudio
-
-# 2. Check Nginx status
-sudo systemctl status nginx
-
-# 3. View Selkies streaming logs
-journalctl --user -u selkies -n 50 --no-pager
-
-# 4. View desktop and Pelorus logs
-journalctl --user -u desktop -n 80 --no-pager
-
-# 5. Check Wayland sockets (wayland-1 and wayland-0 must exist; wayland-0 may be a symlink to the compositor's real socket)
+systemctl --user status selkies pulseaudio
+journalctl --user -u selkies -n 80 --no-pager
 ls -l "$XDG_RUNTIME_DIR"/wayland-*
-
-# 6. Verify listening network ports (:3000, :3001, :5000, :5100, :8082)
-ss -ltnp | grep -E ':(3000|3001|5000|5100|8082)\b'
-
-# 7. Test Nginx HTTPS endpoint
-curl -skI https://localhost:3001/ | head -n 5
-
-# 8. Test Pelorus accessibility tree window detection
-curl -s http://127.0.0.1:5100/api/windows
+ss -ltnp | grep -E ':(3000|3001|5000)\b'
+curl -skI https://localhost:3001/
+curl -skI https://localhost:3001/pelorus/
 ```
 
-For a comprehensive cheatsheet of troubleshooting steps and commands, see [troubleshoot.txt](troubleshoot.txt).
+The Selkies page and Pelorus are served by the same process and listener. The Computer Use API uses the separate port 5000.
 
 ### Common Issues & Solutions
 
-- **"Failed to start a systemd --user session" (when entering via `pct enter`)**:
-  - Run `bash setup.sh --fix-session`.
-  - Ensure the Proxmox container has nesting enabled: `pct set <CTID> --features nesting=1,keyctl=1`.
-- **Black screen in browser**:
-  - For containers without GPU passthrough, verify `KWIN_COMPOSE=Q` in `~/.config/selkies/selkies.env`.
-  - If changing `KWIN_COMPOSE`, remove cached settings (`rm -f ~/.config/kwinrc`) and restart the desktop: `systemctl --user restart desktop`.
-- **Selkies log is full of `wayland-0: No such file or directory` (FakeInput)**:
-  - The nested compositor is not reachable under `SELKIES_APP_WAYLAND_DISPLAY`. Check `ls -l "$XDG_RUNTIME_DIR"/wayland-*` and make sure `/usr/local/bin/selkies-startwm-wayland.sh` is the current version (re-run `bash setup.sh --services-only` or copy it manually) and restart: `systemctl --user restart selkies desktop`.
-- **`selkies.env: syntax error near unexpected token '('`**:
-  - Older installers wrote `TITLE=Debian-13 (Sway)` without quotes. Fix with `sed -i 's/^TITLE=.*/TITLE="Debian-13 (Sway)"/' ~/.config/selkies/selkies.env`.
-- **Sway starts with `Could not connect to remote display: Connection refused`**:
-  - Happens when the session restarts while the old `wayland-1` socket file still exists. The current session script waits for a live socket; the service also retries automatically (`Restart=always`).
-- **Laggy cursor / low frame rate with Sway or Labwc**:
-  - Software rendering at a large resolution is CPU-bound. Check `top` while moving the cursor, pass a GPU through (see [GPU Acceleration](#5-gpu-acceleration-optional)) or try `SELKIES_ENABLE_RESIZE=false` and `SELKIES_FRAMERATE=30` to compare.
-- **Sway shows only a black screen and a bar**:
-  - This is normal for an empty workspace without a wallpaper. Open a terminal (`Super+Enter`) or the Menu button.
-- **No `/pelorus/` page with Sway**: expected, Pelorus is not installed for Sway (see above).
-- **`FileNotFoundError: 'qdbus6'` in `/tmp/pelorus.log`**: Pelorus was started on a desktop other than KDE/Labwc. Set `PELORUS=false` (this is done automatically for Sway).
-- **502 Bad Gateway under `/pelorus/`**:
-  - Check if the Pelorus process is running: `pgrep -a pelorus` or inspect `/tmp/pelorus.log`.
-  - Verify that `PIXELFLUX_CU=5000` is active and `selkies.service` is running.
-- **Missing Audio in Browser**:
-  - Confirm PulseAudio null sinks exist: `pactl list short sinks` (should show `output`).
-  - Make sure PipeWire is masked: `systemctl --user status pipewire` should report masked or inactive.
+- **Failed to start a systemd user session:** run `bash setup.sh --fix-session` and ensure Proxmox nesting and keyctl are enabled.
+- **Black screen:** check `KWIN_COMPOSE=Q` for CPU rendering and inspect `journalctl --user -u selkies`.
+- **Nested compositor cannot connect:** inspect Wayland sockets with `ls -l "$XDG_RUNTIME_DIR"/wayland-*`; `wayland-1` belongs to Selkies and the nested compositor socket is normally `wayland-0`.
+- **Pelorus has no window geometry:** expected with the preserved nested compositor model (`SELKIES_WM=false`). Pelorus still serves its UI and can use screenshots and accessibility data.
+- **Pelorus page is unavailable in Sway:** expected; setup disables `SELKIES_PELORUS` for Sway.
+- **Authentication prompt does not work:** rerun setup with `PASSWORD=...`; the password is stored in `~/.config/selkies/basic-auth-password` with mode 0600.
+- **HTTPS certificate warning:** the default snakeoil certificate is self-signed; configure a trusted certificate using `SELKIES_HTTPS_CERT` and `SELKIES_HTTPS_KEY`.
+- **Missing audio:** confirm PulseAudio virtual sinks with `pactl list short sinks` and that PipeWire remains masked.
+
+For a concise service checklist, see [troubleshoot.txt](troubleshoot.txt).
 
 ---
 
