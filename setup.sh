@@ -993,7 +993,9 @@ else
   udocker create --name=selkies_tmp "$SELKIES_IMAGE"
 fi
 
-export SELKIES_ROOTFS="$(find ~/.udocker -name selkies_input_interposer.so | sed 's|/usr/lib/selkies_input_interposer.so||' | head -n 1)"
+selkies_interposer_path="$(find "$HOME/.udocker" -path '*/usr/lib/selkies_input_interposer.so' -print -quit)"
+SELKIES_ROOTFS="${selkies_interposer_path%/usr/lib/selkies_input_interposer.so}"
+export SELKIES_ROOTFS
 if [ -z "$SELKIES_ROOTFS" ] || [ ! -d "$SELKIES_ROOTFS" ]; then
   echo "ERROR: Could not find SELKIES_ROOTFS in ~/.udocker!" >&2
   exit 1
