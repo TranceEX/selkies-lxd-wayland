@@ -177,7 +177,8 @@ INSTALL_CMD="cd \"\$HOME/$REPO_DIR\"; export DESKTOP_ENV=$DESKTOP INSTALL_CHROME
 pct exec "$CTID" -- runuser -l "$CT_USER" -c "tmux kill-session -t selkies-install 2>/dev/null || true; tmux new-session -d -s selkies-install bash -lc $(printf '%q' "$INSTALL_CMD")"
 
 printf '\nInstallation started in CT %s.\n' "$CTID"
-printf 'Follow the installer:\n  pct exec %s -- runuser -l %s -c "tmux attach -t selkies-install"\n' "$CTID" "$CT_USER"
 printf 'Console: pct enter %s\n' "$CTID"
 printf 'GPU configuration: pct config %s\n' "$CTID"
 printf 'Selkies UI: https://<container-IP>:3001/\n'
+printf '\nAttaching to the installer session in CT %s...\n' "$CTID"
+pct exec "$CTID" -- runuser -l "$CT_USER" -c "tmux attach -t selkies-install"
