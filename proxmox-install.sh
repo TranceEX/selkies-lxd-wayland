@@ -73,8 +73,16 @@ else
   NET0="name=eth0,bridge=$BRIDGE,ip=dhcp,ip6=auto,firewall=1"
 fi
 
-mapfile -t TEMPLATE_STORES < <(pvesm status 2>/dev/null | awk 'NR>1 {print $1}' | while read -r s; do pvesm config "$s" 2>/dev/null | grep -qE '^content:.*vztmpl' && echo "$s"; done)
-mapfile -t ROOT_STORES < <(pvesm status 2>/dev/null | awk 'NR>1 {print $1}' | while read -r s; do pvesm config "$s" 2>/dev/null | grep -qE '^content:.*(rootdir|images)' && echo "$s"; done)
+TEMPLATE_STATUS="$(pvesm status --content vztmpl 2>&1)" \
+  || die "Could not query storage with template (vztmpl) support: $TEMPLATE_STATUS"
+ROOTDIR_STATUS="$(pvesm status --content rootdir 2>&1)" \
+  || die "Could not query storage with container (rootdir) support: $ROOTDIR_STATUS"
+IMAGE_STATUS="$(pvesm status --content images 2>&1)" \
+  || die "Could not query storage with image (images) support: $IMAGE_STATUS"
+mapfile -t TEMPLATE_STORES < <(awk 'NR > 1 && NF {print $1}' <<< "$TEMPLATE_STATUS")
+mapfile -t ROOTDIR_STORES < <(awk 'NR > 1 && NF {print $1}' <<< "$ROOTDIR_STATUS")
+mapfile -t IMAGE_STORES < <(awk 'NR > 1 && NF {print $1}' <<< "$IMAGE_STATUS")
+mapfile -t ROOT_STORES < <(printf '%s\n' "${ROOTDIR_STORES[@]}" "${IMAGE_STORES[@]}" | awk 'NF && !seen[$0]++')
 ((${#TEMPLATE_STORES[@]})) || die 'No storage with template (vztmpl) support was found.'
 ((${#ROOT_STORES[@]})) || die 'No storage with rootdir/images support was found.'
 TEMPLATE_STORE="$(select_item 'Template storage' 1 "${TEMPLATE_STORES[@]}")"
