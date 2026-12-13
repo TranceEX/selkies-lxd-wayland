@@ -88,7 +88,21 @@ pct set <CTID> --features nesting=1,keyctl=1
 pct reboot <CTID>
 ```
 
-### 5. GPU Acceleration (Optional)
+### 5. Interactive Host Installers
+
+The host installers create a fresh Debian 13 system container, configure it for Selkies, and launch `setup.sh` inside it. Run the matching script as root on the virtualization host:
+
+```bash
+# Proxmox VE
+bash proxmox-install.sh
+
+# Incus (the daemon must already be initialized with a default profile)
+bash incus-install.sh
+```
+
+The wizard asks for the container name/ID, desktop, CPU count, RAM, disk size, and network bridge. It supports DHCP or a static IPv4 address on Proxmox. GPU choices are limited to hardware detected on the host: Intel or NVIDIA. The scripts map the selected GPU devices into the new container; the host must already have the appropriate kernel driver loaded. Incus uses its NVIDIA runtime to pass host NVIDIA libraries into the instance. On Proxmox, NVIDIA user-space driver libraries must also be available inside the container and compatible with the host driver.
+
+### 6. GPU Acceleration (Optional)
 
 By default, the installer configures software rendering (`KWIN_COMPOSE=Q`) with multi-threaded `llvmpipe` / `pixman`, ensuring smooth execution on CPU-only hosts. Software rendering at large resolutions (e.g. a full-size browser window) can make the cursor feel laggy; a GPU render node or a smaller resolution helps.
 
