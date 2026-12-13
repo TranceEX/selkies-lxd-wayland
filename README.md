@@ -138,7 +138,8 @@ You will see this in `journalctl --user -u selkies`, e.g. `Nested compositor lis
 
 ### Sway desktop notes
 
-- Sway is a tiling compositor. The generated setup provides a Waybar top bar with a **Menu** button (`wofi --show drun`); `Super+D` opens the same launcher and `Super+Enter` opens `foot`.
+- Sway is a tiling compositor. The generated setup provides a Waybar top bar with a **Menu** button (`wofi --show drun`); `Alt+D` opens the same launcher and `Alt+Enter` opens `foot` by default. Set `SWAY_MOD=Mod4` in `~/.config/selkies/selkies.env` to use the Super key instead.
+- Waybar starts after the nested Sway socket and D-Bus activation environment are ready. The Sway portal configuration selects GTK and disables the WLR screen capture portals, which require PipeWire.
 - The installer preserves existing Sway configuration and disables Pelorus for Sway.
 - The nested desktop model is retained for KDE, XFCE, and Sway. Selkies 2.3.0's in-process Pelorus therefore has no window geometry in these sessions; its page, screenshots, and accessibility tree remain available where Pelorus is enabled.
 - To change desktop environment, rerun `bash setup.sh kde|xfce|sway`.
@@ -293,6 +294,7 @@ The installer migrates existing settings and preserves unrelated values. Changes
 | Section | Variable | Default | Description |
 |---|---|---|---|
 | **Desktop** | `DESKTOP_ENVIRONMENT` | `kde` | `kde`, `xfce`, or `sway`. |
+| | `SWAY_MOD` | `Mod1` | Sway modifier key: `Mod1` (Alt) or `Mod4` (Super). |
 | | `SELKIES_WM` | `false` | Keeps the repository's nested desktop session. Pelorus consequently has no window geometry. |
 | | `SELKIES_WAYLAND` | `true` | Enables Selkies' Wayland backend. |
 | | `SELKIES_WAYLAND_SOCKET_INDEX` | `1` | Uses the capture socket at `wayland-1`; `wayland-0` remains available to the nested desktop. |

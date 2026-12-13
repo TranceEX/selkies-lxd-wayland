@@ -147,6 +147,29 @@ if [ "${DESKTOP_ENV_LOWER}" = "xfce" ]; then
 elif [ "${DESKTOP_ENV_LOWER}" = "sway" ]; then
   # Sway configuration and directories
   mkdir -p "${HOME}/.config/sway" "${HOME}/.config/autostart" 2>/dev/null || true
+  mkdir -p "${HOME}/.config/xdg-desktop-portal" 2>/dev/null || true
+
+  # Avoid activating the wlroots portal backend, which requires PipeWire.
+  SWAY_PORTALS_CONF="${HOME}/.config/xdg-desktop-portal/sway-portals.conf"
+  if [ ! -f "${SWAY_PORTALS_CONF}" ]; then
+    cat > "${SWAY_PORTALS_CONF}" << 'SWAY_PORTALS'
+[preferred]
+default=gtk
+org.freedesktop.impl.portal.ScreenCast=none
+org.freedesktop.impl.portal.Screenshot=none
+SWAY_PORTALS
+  fi
+
+  SWAY_MOD_CONFIGURED=0
+  [ -n "${SWAY_MOD:-}" ] && SWAY_MOD_CONFIGURED=1
+  SWAY_MOD="${SWAY_MOD:-Mod1}"
+  case "${SWAY_MOD}" in
+    Mod1|Mod4) ;;
+    *)
+      echo "[selkies-session] Warning: unsupported SWAY_MOD '${SWAY_MOD}'; using Mod1" >&2
+      SWAY_MOD=Mod1
+      ;;
+  esac
 
   # Seed default Waybar configuration (top bar with a clickable "Menu" launcher button)
   if command -v waybar >/dev/null 2>&1 \
@@ -207,6 +230,7 @@ WAYBAR_CSS
 
   # Seed default Sway configuration if not present
   if [ ! -f "${HOME}/.config/sway/config" ]; then
+    SWAY_CONFIG_SEEDED=1
     if [ -f /etc/sway/config ]; then
       cp -p /etc/sway/config "${HOME}/.config/sway/config" 2>/dev/null || true
     fi
@@ -223,16 +247,6 @@ WAYBAR_CSS
       if command -v wofi >/dev/null 2>&1; then
         sed -i 's/^set \$menu .*/set $menu wofi --show drun/' "${HOME}/.config/sway/config" 2>/dev/null || true
       fi
-      # Replace the default swaybar block with Waybar
-      if command -v waybar >/dev/null 2>&1; then
-        awk '
-          /^[[:space:]]*bar[[:space:]]*\{/ && !in_bar { in_bar = 1; depth = 0 }
-          in_bar { depth += gsub(/\{/, "{") - gsub(/\}/, "}"); if (depth <= 0) in_bar = 0; next }
-          { print }
-        ' "${HOME}/.config/sway/config" > "${HOME}/.config/sway/config.tmp" \
-          && mv "${HOME}/.config/sway/config.tmp" "${HOME}/.config/sway/config"
-        printf '\nbar {\n    swaybar_command waybar\n}\n' >> "${HOME}/.config/sway/config"
-      fi
       # Solid background when the sway-backgrounds wallpaper is not installed
       if [ ! -f /usr/share/backgrounds/sway/Sway_Wallpaper_Blue_1920x1080.png ]; then
         sed -i 's/^output .* bg .*/# &/' "${HOME}/.config/sway/config" 2>/dev/null || true
@@ -240,7 +254,7 @@ WAYBAR_CSS
       fi
     else
       cat > "${HOME}/.config/sway/config" << 'SWAY_CFG'
-set $mod Mod4
+set $mod __SWAY_MOD__
 set $term foot
 set $menu wofi --show drun
 xwayland enable
@@ -286,10 +300,6 @@ bindsym $mod+f fullscreen
 bindsym $mod+Shift+space floating toggle
 bindsym $mod+space focus mode_toggle
 
-# Status bar
-bar {
-    swaybar_command waybar
-}
 SWAY_CFG
     fi
     # Ensure keyboard layout from XKB_DEFAULT_LAYOUT is configured unless already present
@@ -308,6 +318,44 @@ SWAY_CFG
         fi
         printf '}\n'
       } >> "${HOME}/.config/sway/config"
+    fi
+  fi
+
+  # Remove managed Waybar bars from existing configs; Waybar starts after D-Bus is ready.
+  if [ -f "${HOME}/.config/sway/config" ]; then
+    SWAY_MOD="${SWAY_MOD}" SWAY_MOD_CONFIGURED="${SWAY_MOD_CONFIGURED}" SWAY_CONFIG_SEEDED="${SWAY_CONFIG_SEEDED:-0}" awk '
+      function flush_bar() {
+        if (!has_waybar && ENVIRON["SWAY_CONFIG_SEEDED"] != "1") printf "%s", block
+        block = ""
+        has_waybar = 0
+        in_bar = 0
+        depth = 0
+      }
+      /^[[:space:]]*bar[[:space:]]*\{/ && !in_bar {
+        in_bar = 1
+        block = $0 ORS
+        depth = gsub(/\{/, "{") - gsub(/\}/, "}")
+        next
+      }
+      in_bar {
+        block = block $0 ORS
+        if ($0 ~ /^[[:space:]]*swaybar_command[[:space:]]+waybar([[:space:]]|$)/) has_waybar = 1
+        depth += gsub(/\{/, "{") - gsub(/\}/, "}")
+        if (depth <= 0) flush_bar()
+        next
+      }
+      { print }
+      END {
+        if (in_bar && !has_waybar && ENVIRON["SWAY_CONFIG_SEEDED"] != "1") printf "%s", block
+      }
+    ' "${HOME}/.config/sway/config" > "${HOME}/.config/sway/config.tmp" \
+      && mv "${HOME}/.config/sway/config.tmp" "${HOME}/.config/sway/config"
+    if [ "${SWAY_CONFIG_SEEDED:-0}" = "1" ] || [ "${SWAY_MOD_CONFIGURED}" = "1" ]; then
+      SWAY_MOD="${SWAY_MOD}" awk '
+        $1 == "set" && $2 == "$mod" { $3 = ENVIRON["SWAY_MOD"] }
+        { print }
+      ' "${HOME}/.config/sway/config" > "${HOME}/.config/sway/config.tmp" \
+        && mv "${HOME}/.config/sway/config.tmp" "${HOME}/.config/sway/config"
     fi
   fi
 
@@ -537,7 +585,38 @@ else
 fi
 
 export WAYLAND_DISPLAY="${NESTED_SOCKET}"
-command -v dbus-update-activation-environment >/dev/null 2>&1 && dbus-update-activation-environment --all 2>/dev/null || true
+
+if [ "${DESKTOP_ENV_LOWER}" = "sway" ]; then
+  # Resolve the nested Sway IPC socket so Waybar can connect when started externally.
+  SWAYSOCK=""
+  for _ in $(seq 1 50); do
+    for candidate in "${SOCKET_DIR}"/sway-ipc.*.sock; do
+      [ -S "${candidate}" ] || continue
+      if swaymsg -s "${candidate}" -t get_version >/dev/null 2>&1; then
+        SWAYSOCK="${candidate}"
+        break
+      fi
+    done
+    [ -n "${SWAYSOCK}" ] && break
+    sleep 0.1
+  done
+  if [ -n "${SWAYSOCK}" ]; then
+    export SWAYSOCK
+  else
+    echo "[selkies-session] Warning: Sway IPC socket was not detected; Waybar may not connect" >&2
+  fi
+fi
+
+if command -v dbus-update-activation-environment >/dev/null 2>&1; then
+  dbus-update-activation-environment --systemd --all 2>/dev/null \
+    || dbus-update-activation-environment --all 2>/dev/null || true
+fi
+
+if [ "${DESKTOP_ENV_LOWER}" = "sway" ] && command -v waybar >/dev/null 2>&1; then
+  waybar &
+  WAYBAR_PID=$!
+  echo "[selkies-session] Started Waybar after the Sway session environment was published (PID: ${WAYBAR_PID})"
+fi
 
 # 6. Desktop helper daemons and authentication agent
 if [ "${DESKTOP_ENV_LOWER}" != "xfce" ] && [ "${DESKTOP_ENV_LOWER}" != "sway" ]; then
@@ -649,5 +728,6 @@ wait "${SESSION_PID}"
 
 # Cleanup
 echo "[selkies-session] Desktop session terminated, cleaning up..."
+[ -n "${WAYBAR_PID:-}" ] && kill "${WAYBAR_PID}" 2>/dev/null || true
 kill "${COMPOSITOR_PID}" 2>/dev/null || true
 [ -L "${SOCKET_DIR}/wayland-0" ] && rm -f "${SOCKET_DIR}/wayland-0"

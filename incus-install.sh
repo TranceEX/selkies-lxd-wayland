@@ -147,8 +147,9 @@ log 'Starting the Selkies installer in tmux inside the instance.'
 INSTALL_CMD="cd \"\$HOME/$REPO_DIR\"; export DESKTOP_ENV=$DESKTOP INSTALL_CHROME=no KEEP_SELKIES_IMAGE=1; bash setup.sh $DESKTOP --no-chrome; status=\$?; echo; echo \"Installer exited with status \$status\"; read -r -p 'Press Enter to close this session'; exit \$status"
 incus exec "$INSTANCE" -- runuser -l "$CT_USER" -c "tmux kill-session -t selkies-install 2>/dev/null || true; tmux new-session -d -s selkies-install bash -lc $(printf '%q' "$INSTALL_CMD")"
 
-printf '\nInstallation started in instance %s.\n' "$INSTANCE"
-printf 'Follow the installer:\n  incus exec %s -- runuser -l %s -c "tmux attach -t selkies-install"\n' "$INSTANCE" "$CT_USER"
+printf '\nAttaching to the installer session in instance %s...\n' "$INSTANCE"
+incus exec "$INSTANCE" -- runuser -l "$CT_USER" -c 'tmux attach -t selkies-install'
+printf '\nInstallation session closed for instance %s.\n' "$INSTANCE"
 printf 'Console: incus console %s\n' "$INSTANCE"
 printf 'Instance details: incus list %s\n' "$INSTANCE"
 printf 'Selkies UI: https://<container-IP>:3001/\n'

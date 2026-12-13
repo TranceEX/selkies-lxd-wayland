@@ -708,7 +708,7 @@ if [ "$SELKIES_ONLY" = "1" ]; then
   if [ "$DESKTOP_ENV" = "xfce" ]; then
     DE_PACKAGES=(labwc)
   elif [ "$DESKTOP_ENV" = "sway" ]; then
-    DE_PACKAGES=(sway)
+    DE_PACKAGES=(sway waybar xdg-desktop-portal xdg-desktop-portal-gtk)
   else
     DE_PACKAGES=(kwin-wayland qt6-wayland "${KDE_PORTAL_PACKAGES[@]}")
   fi
@@ -726,11 +726,11 @@ else
   elif [ "$DESKTOP_ENV" = "sway" ]; then
     if [ "$DISTRO" = "ubuntu" ]; then
       DE_PACKAGES=(
-        sway swaybg swayidle swaylock waybar wofi mako-notifier xdg-desktop-portal-wlr mate-polkit adwaita-icon-theme firefox
+        sway swaybg swayidle swaylock waybar wofi mako-notifier xdg-desktop-portal xdg-desktop-portal-gtk mate-polkit adwaita-icon-theme firefox
       )
     else
       DE_PACKAGES=(
-        sway swaybg swayidle swaylock waybar wofi mako-notifier xdg-desktop-portal-wlr mate-polkit adwaita-icon-theme firefox-esr
+        sway swaybg swayidle swaylock waybar wofi mako-notifier xdg-desktop-portal xdg-desktop-portal-gtk mate-polkit adwaita-icon-theme firefox-esr
       )
     fi
   else
