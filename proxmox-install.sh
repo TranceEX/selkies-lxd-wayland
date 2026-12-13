@@ -88,8 +88,12 @@ mapfile -t ROOT_STORES < <(printf '%s\n' "${ROOTDIR_STORES[@]}" "${IMAGE_STORES[
 TEMPLATE_STORE="$(select_item 'Template storage' 1 "${TEMPLATE_STORES[@]}")"
 ROOT_STORE="$(select_item 'Container disk storage' 1 "${ROOT_STORES[@]}")"
 
-mapfile -t TEMPLATES < <(pveam available --section system 2>/dev/null | awk '$2 ~ /^debian-13-standard_/ {print $2}' | sort -V)
-((${#TEMPLATES[@]})) || die 'Could not find a Debian 13 template in pveam. Check the host Internet connection.'
+HOST_ARCH="$(dpkg --print-architecture 2>/dev/null)" \
+  || die 'Could not determine the Proxmox host architecture with dpkg.'
+mapfile -t TEMPLATES < <(pveam available --section system 2>/dev/null \
+  | awk -v arch="$HOST_ARCH" '$2 ~ /^debian-13-standard_/ && $2 ~ ("_" arch "\\.tar\\.") {print $2}' \
+  | sort -V)
+((${#TEMPLATES[@]})) || die "Could not find a Debian 13 template for host architecture '$HOST_ARCH'. Check the host Internet connection and available templates."
 TEMPLATE="${TEMPLATES[-1]}"
 TEMPLATE_PATH="$(pvesm path "$TEMPLATE_STORE:vztmpl/$TEMPLATE" 2>/dev/null || true)"
 if [[ -z "$TEMPLATE_PATH" || ! -f "$TEMPLATE_PATH" ]]; then
@@ -120,7 +124,7 @@ read -r -p 'Create the container and start the installation? [y/N] ' CONFIRM || 
 
 log "Creating container $CTID..."
 pct create "$CTID" "$TEMPLATE_STORE:vztmpl/$TEMPLATE" \
-  --hostname "$HOSTNAME" --ostype debian --unprivileged 1 \
+  --arch "$HOST_ARCH" --hostname "$HOSTNAME" --ostype debian --unprivileged 1 \
   --features nesting=1,keyctl=1 --cores "$VCPU" --memory "$RAM_MB" --swap 1024 \
   --rootfs "$ROOT_STORE:$DISK_GB" --net0 "$NET0" --onboot 1
 
