@@ -1269,6 +1269,22 @@ fi
 config_set SELKIES_HTTPS_CERT "$https_cert"
 config_set SELKIES_HTTPS_KEY "$https_key"
 
+# The user systemd manager may still have the supplementary groups it received
+# before setup added the user to ssl-cert. Grant this user direct ACL access to
+# the default snakeoil key so Selkies can start immediately in that session.
+# Keep the group membership too, so access remains correct in later logins.
+if [ "$https_key" = "/etc/ssl/private/ssl-cert-snakeoil.key" ]; then
+  if ! command -v setfacl >/dev/null 2>&1; then
+    die "setfacl is required to grant the Selkies user access to the default TLS key (install the acl package)."
+  fi
+  sudo setfacl -m "u:$USER:x" /etc/ssl/private
+  sudo setfacl -m "u:$USER:r" "$https_key"
+  if ! sudo -u "$USER" test -r "$https_key"; then
+    die "User '$USER' still cannot read the default TLS key at $https_key."
+  fi
+  log "Granted '$USER' immediate access to the default TLS key."
+fi
+
 # A password passed to setup is stored outside the unit file. Retain a previously
 # created password file for --services-only and routine reconfiguration runs.
 password_file="$HOME/.config/selkies/basic-auth-password"
