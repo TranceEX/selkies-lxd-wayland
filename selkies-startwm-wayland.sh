@@ -189,7 +189,15 @@ SWAY_PORTALS
     "on-click": "pkill -x wofi || wofi --show drun",
     "tooltip": false
   },
-  "sway/workspaces": { "disable-scroll": true },
+  "sway/workspaces": {
+    "disable-scroll": true,
+    "persistent-workspaces": {
+      "1": [],
+      "2": [],
+      "3": [],
+      "4": []
+    }
+  },
   "sway/window": { "max-length": 60 },
   "pulseaudio": { "format": "vol {volume}%", "format-muted": "muted", "on-click": "pactl set-sink-mute @DEFAULT_SINK@ toggle" },
   "cpu": { "format": "cpu {usage}%" },
@@ -221,6 +229,10 @@ window#waybar {
   padding: 0 8px;
   color: #c0c0e0;
   background: transparent;
+}
+#workspaces button.empty:not(.focused):not(.visible):not(.urgent):not(:hover) {
+  color: #77778f;
+  opacity: 0.65;
 }
 #workspaces button.focused { background: #3b3b6b; color: #ffffff; }
 #workspaces button.urgent { background: #a03030; }
