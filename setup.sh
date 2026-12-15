@@ -9,7 +9,7 @@ set -eo pipefail
 #   - Ubuntu 26.04 LTS (Resolute Raccoon)
 #
 # Usage:
-#   bash setup.sh [kde|xfce|sway] [--with-chrome|--no-chrome] [--selkies-only] [--packages-only] [--services-only] [--fix-session] [--no-cleanup]
+#   bash setup.sh [kde|xfce|sway|pelorus] [--with-chrome|--no-chrome] [--selkies-only] [--packages-only] [--services-only] [--fix-session] [--no-cleanup]
 #
 #   --with-chrome    installs Google Chrome via install-chrome.sh (x86_64 only)
 #   --no-chrome      skips Google Chrome installation without prompting
@@ -22,7 +22,7 @@ set -eo pipefail
 #   --no-cleanup     skips automatic removal of previous Selkies components during update
 #
 # Variables:
-#   DESKTOP_ENV=kde|xfce|sway   INSTALL_CHROME=yes|no   SELKIES_ONLY=0|1   PACKAGES_ONLY=0|1
+#   DESKTOP_ENV=kde|xfce|sway|pelorus   INSTALL_CHROME=yes|no   SELKIES_ONLY=0|1   PACKAGES_ONLY=0|1
 #   SERVICES_ONLY=0|1           SKIP_CLEANUP=0|1        PASSWORD=...       SETUP_USER=<user> (when running as root)
 # ==============================================================================
 
@@ -51,7 +51,7 @@ for arg in "$@"; do
     --fix-session)   FIX_SESSION_ONLY=1 ;;
     --with-chrome)   INSTALL_CHROME="yes" ;;
     --no-chrome)     INSTALL_CHROME="no" ;;
-    kde|KDE|xfce|XFCE|sway|SWAY) DESKTOP_ENV="${arg,,}" ;;
+    kde|KDE|xfce|XFCE|sway|SWAY|pelorus|PELORUS) DESKTOP_ENV="${arg,,}" ;;
     *) echo "Unknown argument: $arg" >&2; exit 1 ;;
   esac
 done
@@ -534,7 +534,7 @@ remove_existing_selkies() {
   echo "[OK] Previous Selkies components removed successfully."
 }
 
-# 2. Select Desktop Environment (KDE, XFCE, or Sway) and installation mode
+# 2. Select Desktop Environment (KDE, XFCE, Sway, or Selkies Desktop) and installation mode
 detected_de="$(detect_installed_de)"
 
 DESKTOP_ENV="${DESKTOP_ENV:-}"
@@ -579,11 +579,12 @@ if [ -z "$DESKTOP_ENV" ]; then
     echo "  1) Install KDE Plasma (Wayland) [default]"
     echo "  2) Install XFCE (Wayland + Labwc)"
     echo "  3) Install Sway (Wayland tiling compositor)"
-    echo "  4) Selkies only with existing KDE Plasma (skip desktop packages)"
-    echo "  5) Selkies only with existing XFCE (skip desktop packages)"
-    echo "  6) Selkies only with existing Sway (skip desktop packages)"
+    echo "  4) Install Selkies Desktop with full Pelorus window geometry"
+    echo "  5) Selkies only with existing KDE Plasma (skip desktop packages)"
+    echo "  6) Selkies only with existing XFCE (skip desktop packages)"
+    echo "  7) Selkies only with existing Sway (skip desktop packages)"
     echo "--------------------------------------------------"
-    read -rp "Enter choice [1-6, default 1]: " de_choice || de_choice=""
+    read -rp "Enter choice [1-7, default 1]: " de_choice || de_choice=""
     case "$de_choice" in
       2|xfce|XFCE)
         DESKTOP_ENV="xfce"
@@ -593,15 +594,19 @@ if [ -z "$DESKTOP_ENV" ]; then
         DESKTOP_ENV="sway"
         SELKIES_ONLY=0
         ;;
-      4)
+      4|pelorus|PELORUS)
+        DESKTOP_ENV="pelorus"
+        SELKIES_ONLY=0
+        ;;
+      5)
         DESKTOP_ENV="kde"
         SELKIES_ONLY=1
         ;;
-      5)
+      6)
         DESKTOP_ENV="xfce"
         SELKIES_ONLY=1
         ;;
-      6)
+      7)
         DESKTOP_ENV="sway"
         SELKIES_ONLY=1
         ;;
@@ -622,6 +627,9 @@ case "${DESKTOP_ENV,,}" in
   sway)
     DESKTOP_ENV="sway"
     ;;
+  pelorus)
+    DESKTOP_ENV="pelorus"
+    ;;
   *)
     DESKTOP_ENV="kde"
     ;;
@@ -629,7 +637,11 @@ esac
 if [ "$SELKIES_ONLY" = "1" ]; then
   echo "[OK] Selected Mode: Selkies only (using existing $DESKTOP_ENV desktop)"
 else
-  echo "[OK] Selected Desktop Environment: $DESKTOP_ENV (full install)"
+  if [ "$DESKTOP_ENV" = "pelorus" ]; then
+    echo "[OK] Selected Desktop Environment: Selkies Desktop (Pelorus geometry mode)"
+  else
+    echo "[OK] Selected Desktop Environment: $DESKTOP_ENV (full install)"
+  fi
 fi
 
 # 2b. Ask whether to install Google Chrome (x86_64 only)
@@ -761,8 +773,14 @@ KDE_PORTAL_PACKAGES=(
 )
 
 if [ "$SELKIES_ONLY" = "1" ]; then
-  echo "--- Selkies-only mode: skipping desktop environment packages (using existing $DESKTOP_ENV) ---"
-  if [ "$DESKTOP_ENV" = "xfce" ]; then
+  if [ "$DESKTOP_ENV" = "pelorus" ]; then
+    echo "--- Selkies-only mode: using the built-in Selkies Desktop (no separate desktop packages required) ---"
+  else
+    echo "--- Selkies-only mode: skipping desktop environment packages (using existing $DESKTOP_ENV) ---"
+  fi
+  if [ "$DESKTOP_ENV" = "pelorus" ]; then
+    DE_PACKAGES=()
+  elif [ "$DESKTOP_ENV" = "xfce" ]; then
     DE_PACKAGES=(labwc)
   elif [ "$DESKTOP_ENV" = "sway" ]; then
     DE_PACKAGES=(sway waybar xdg-desktop-portal xdg-desktop-portal-gtk)
@@ -770,7 +788,10 @@ if [ "$SELKIES_ONLY" = "1" ]; then
     DE_PACKAGES=(kwin-wayland qt6-wayland "${KDE_PORTAL_PACKAGES[@]}")
   fi
 else
-  if [ "$DESKTOP_ENV" = "xfce" ]; then
+  if [ "$DESKTOP_ENV" = "pelorus" ]; then
+    # Selkies Desktop and its window manager are included in the Selkies bundle.
+    DE_PACKAGES=()
+  elif [ "$DESKTOP_ENV" = "xfce" ]; then
     if [ "$DISTRO" = "ubuntu" ]; then
       DE_PACKAGES=(
         xfce4 xfce4-terminal xfce4-goodies firefox labwc mate-polkit adwaita-icon-theme
@@ -1319,6 +1340,7 @@ config_set SELKIES_PELORUS "$pelorus_enabled"
 case "$DESKTOP_ENV" in
   xfce) pelorus_environment='XFCE Desktop (Linux)' ;;
   sway) pelorus_environment='Sway Desktop (Linux)' ;;
+  pelorus) pelorus_environment='Selkies Desktop (Linux)' ;;
   *) pelorus_environment='KDE Plasma Desktop (Linux)' ;;
 esac
 config_set_quoted SELKIES_PELORUS_ENVIRONMENT "$pelorus_environment"
@@ -1420,13 +1442,36 @@ else
   sudo rm -f /etc/nginx/.htpasswd
 fi
 
-# Keep the nested desktop on the capture compositor's second socket.
+# Keep the traditional desktop environments nested on the capture compositor's second socket.
 config_set SELKIES_WAYLAND true
 config_set SELKIES_WAYLAND_SOCKET_INDEX 1
-config_set SELKIES_WM false
 config_set SELKIES_QUARANTINE_XDG off
-config_set WAYLAND_DISPLAY wayland-1
-config_set SELKIES_APP_WAYLAND_DISPLAY wayland-0
+if [ "$DESKTOP_ENV" = "pelorus" ]; then
+  config_set SELKIES_WM true
+  config_set SELKIES_DESKTOP true
+  config_set WAYLAND_DISPLAY wayland-1
+  config_set SELKIES_APP_WAYLAND_DISPLAY wayland-1
+else
+  config_set SELKIES_WM false
+  config_set SELKIES_DESKTOP false
+  config_set WAYLAND_DISPLAY wayland-1
+  config_set SELKIES_APP_WAYLAND_DISPLAY wayland-0
+fi
+
+# Accessibility must be present in the service environment so applications launched
+# by Selkies Desktop inherit it (the session script is a sibling process).
+case "${pelorus_enabled,,}" in
+  true|locked)
+    config_set QT_ACCESSIBILITY 1
+    config_set QT_LINUX_ACCESSIBILITY_ALWAYS_ON 1
+    config_set GTK_MODULES gail:atk-bridge
+    ;;
+  *)
+    config_remove QT_ACCESSIBILITY
+    config_remove QT_LINUX_ACCESSIBILITY_ALWAYS_ON
+    config_remove GTK_MODULES
+    ;;
+esac
 config_set SELKIES_COMPUTER_USE_BIND "${SELKIES_COMPUTER_USE_BIND:-$(config_value SELKIES_COMPUTER_USE_BIND PIXELFLUX_CU 5000)}"
 cu_token="${SELKIES_COMPUTER_USE_TOKEN:-$(config_value SELKIES_COMPUTER_USE_TOKEN PIXELFLUX_CU_TOKEN '')}"
 if [ -z "$cu_token" ]; then

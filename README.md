@@ -2,7 +2,7 @@
 
 High-performance installation and setup scripts for running **Selkies** WebRTC desktop streaming in native **Wayland** mode with the **Pelorus** AI navigator inside **LXC / LXD / Proxmox VE** containers.
 
-Supports **KDE Plasma**, **XFCE**, and **Sway**, running under native `systemd --user` session management without requiring Docker or nested container engines.
+Supports **KDE Plasma**, **XFCE**, and **Sway** as nested desktops, plus the built-in **Selkies Desktop** mode for Pelorus window geometry. Sessions run under native `systemd --user` management without Docker or nested container engines.
 
 > [!IMPORTANT]
 > **Supported operating systems only:**
@@ -21,7 +21,7 @@ Supports **KDE Plasma**, **XFCE**, and **Sway**, running under native `systemd -
   - **XFCE**: Uses **Labwc** (wlroots-based stacking compositor) nested client on `wayland-1`, hosting the application socket and XWayland.
   - **Sway**: Uses **Sway** (wlroots-based i3-compatible tiling compositor) nested client on `wayland-1`, hosting the application socket and XWayland. Ships with a **Waybar** top bar and a clickable **Menu** launcher (`wofi`).
   - The application socket is normally `wayland-0`. wlroots compositors (Sway, Labwc) pick the first free `wayland-N` name themselves, so the session script detects the real name and, if it differs, links `wayland-0` to it (see [Nested compositor socket](#nested-compositor-socket)).
-- **In-process Pelorus AI navigation**: Selkies 2.3.0 serves Pelorus at `/pelorus/` and `/api/pelorus` on the desktop listener and uses AT-SPI2 / D-Bus plus the Computer Use API. With the preserved nested desktop model (`SELKIES_WM=false`), Pelorus does not receive window geometry; it remains available for screenshots and accessibility in KDE, XFCE, and Sway.
+- **In-process Pelorus AI navigation**: Selkies 2.3.0 serves Pelorus at `/pelorus/` and `/api/pelorus` on the desktop listener and uses AT-SPI2 / D-Bus plus the Computer Use API. KDE, XFCE, and Sway retain their nested desktop model, where Pelorus has screenshots and accessibility data but no window geometry. The separate `pelorus` mode uses Selkies' built-in desktop and window manager, which supplies geometry.
 - **Proxmox & LXD Native**: Runs as an unprivileged or privileged LXC container; handles `systemd --user` sessions automatically even when initiated via `pct enter` or `su`.
 - **Hardware GPU Acceleration & Video Decoding**:
   - Automatic `/dev/dri` device verification (`video` and `render` group IDs).
@@ -142,7 +142,8 @@ You will see this in `journalctl --user -u selkies`, e.g. `Nested compositor lis
 - Waybar starts after the nested Sway socket and D-Bus activation environment are ready. The Sway portal configuration selects GTK and disables the WLR screen capture portals, which require PipeWire.
 - The installer preserves existing Sway configuration. Pelorus is enabled by default in Sway and can be disabled with `SELKIES_PELORUS=false` in `~/.config/selkies/selkies.env`.
 - The nested desktop model is retained for KDE, XFCE, and Sway. Selkies 2.3.0's in-process Pelorus therefore has no window geometry in these sessions; its page, screenshots, and accessibility tree remain available where Pelorus is enabled.
-- To change desktop environment, rerun `bash setup.sh kde|xfce|sway`.
+- To enable Pelorus window geometry, rerun `bash setup.sh pelorus`. This uses the Selkies Desktop shell and its built-in window manager instead of starting a nested KDE, XFCE, or Sway session.
+- To change desktop environment, rerun `bash setup.sh kde|xfce|sway|pelorus`.
 
 ---
 
@@ -163,9 +164,10 @@ During interactive execution, the installer detects any already installed deskto
    - `1` for KDE Plasma full install (default)
    - `2` for XFCE full install
    - `3` for Sway full install
-   - `4` for Selkies only using existing KDE Plasma (skips desktop packages)
-   - `5` for Selkies only using existing XFCE (skips desktop packages)
-   - `6` for Selkies only using existing Sway (skips desktop packages)
+   - `4` for Selkies Desktop with Pelorus window geometry
+   - `5` for Selkies only using existing KDE Plasma (skips desktop packages)
+   - `6` for Selkies only using existing XFCE (skips desktop packages)
+   - `7` for Selkies only using existing Sway (skips desktop packages)
 2. **Google Chrome**: Option to install Google Chrome with Wayland & VA-API acceleration (x86_64 only).
 
 All installation output is mirrored in real time to `/tmp/selkies-lxd-wayland-install.log`.
@@ -185,6 +187,9 @@ bash setup.sh xfce --no-chrome
 
 # Install Sway (Wayland tiling compositor)
 bash setup.sh sway
+
+# Install Selkies Desktop with Pelorus window geometry
+bash setup.sh pelorus
 
 # Install Selkies only for an already installed desktop (skips DE package downloads)
 bash setup.sh kde --selkies-only
@@ -208,7 +213,7 @@ bash setup.sh --no-cleanup
 #### Available CLI Arguments:
 | Argument | Description |
 |---|---|
-| `kde` / `xfce` / `sway` | Selects target desktop environment (`kde` = KDE Plasma 6, `xfce` = XFCE 4 with Labwc, `sway` = Sway tiling compositor). |
+| `kde` / `xfce` / `sway` / `pelorus` | Selects target desktop (`pelorus` uses Selkies' built-in desktop and window manager for Pelorus geometry). |
 | `--with-chrome` | Automatically installs Google Chrome (x86_64 only) with hardware decoding. |
 | `--no-chrome` | Skips Google Chrome installation prompt. |
 | `--selkies-only` | Installs Selkies streaming components and services only, skipping desktop environment packages (for systems with an already installed desktop). |
@@ -221,7 +226,7 @@ bash setup.sh --no-cleanup
 
 | Variable | Default | Description |
 |---|---|---|
-| `DESKTOP_ENV` | `kde` | Target desktop environment (`kde`, `xfce`, or `sway`). |
+| `DESKTOP_ENV` | `kde` | Target desktop environment (`kde`, `xfce`, `sway`, or `pelorus`). |
 | `INSTALL_CHROME` | `no` | Install Google Chrome (`yes` or `no`). |
 | `SELKIES_ONLY` | `0` | Use an already installed desktop without installing desktop packages. |
 | `PACKAGES_ONLY` | `0` | Install system packages only. |
@@ -293,12 +298,13 @@ The installer migrates existing settings and preserves unrelated values. Changes
 
 | Section | Variable | Default | Description |
 |---|---|---|---|
-| **Desktop** | `DESKTOP_ENVIRONMENT` | `kde` | `kde`, `xfce`, or `sway`. |
+| **Desktop** | `DESKTOP_ENVIRONMENT` | `kde` | `kde`, `xfce`, `sway`, or `pelorus`. |
 | | `SWAY_MOD` | `Mod1` | Sway modifier key: `Mod1` (Alt) or `Mod4` (Super). |
-| | `SELKIES_WM` | `false` | Keeps the repository's nested desktop session. Pelorus consequently has no window geometry. |
+| | `SELKIES_WM` | `false` | `true` in `pelorus` mode to use Selkies' built-in window manager; false for nested KDE, XFCE, and Sway. |
+| | `SELKIES_DESKTOP` | `false` | `true` in `pelorus` mode to start Selkies' built-in desktop shell. |
 | | `SELKIES_WAYLAND` | `true` | Enables Selkies' Wayland backend. |
 | | `SELKIES_WAYLAND_SOCKET_INDEX` | `1` | Uses the capture socket at `wayland-1`; `wayland-0` remains available to the nested desktop. |
-| | `SELKIES_APP_WAYLAND_DISPLAY` | `wayland-0` | Nested desktop socket used by Selkies input and clipboard routing. |
+| | `SELKIES_APP_WAYLAND_DISPLAY` | `wayland-0` | Nested desktop socket in KDE/XFCE/Sway; `wayland-1` in Pelorus mode. |
 | **HTTP/HTTPS** | `SELKIES_PORT` | `3000` | Direct HTTP listener. |
 | | `SELKIES_HTTPS_PORT` | `3001` | Direct HTTPS listener. |
 | | `SELKIES_HTTPS_CERT` / `SELKIES_HTTPS_KEY` | snakeoil certificate | TLS certificate and private key paths. |
@@ -308,7 +314,7 @@ The installer migrates existing settings and preserves unrelated values. Changes
 | | `SELKIES_FRAMERATE` | `60` | Target stream frame rate. |
 | | `SELKIES_FILE_TRANSFERS` | `upload,download` | Enables file transfers in the web client. |
 | | `SELKIES_COMMAND_ENABLED` | `true` | Enables the Apps/Launcher sidebar commands. |
-| **Pelorus** | `SELKIES_PELORUS` | `true` | Enables Pelorus within the Selkies process for KDE, XFCE, or Sway; set to `false` to disable it. |
+| **Pelorus** | `SELKIES_PELORUS` | `true` | Enables Pelorus within the Selkies process for every mode; set to `false` to disable it. |
 | | `SELKIES_PELORUS_PROVIDER` / `SELKIES_PELORUS_ENDPOINT` | Ollama / `http://localhost:11434/v1` | LLM provider configuration. |
 | | `SELKIES_PELORUS_MODEL` / `SELKIES_PELORUS_API_KEY` | `gemma4:12b` / empty | Model and optional provider credential. |
 | **Computer Use** | `SELKIES_COMPUTER_USE_BIND` | `5000` | Computer Use API bind port. |
@@ -375,6 +381,7 @@ The Selkies page and Pelorus are served by the same process and listener. The Co
 - **Black screen:** check `KWIN_COMPOSE=Q` for CPU rendering and inspect `journalctl --user -u selkies`.
 - **Nested compositor cannot connect:** inspect Wayland sockets with `ls -l "$XDG_RUNTIME_DIR"/wayland-*`; `wayland-1` belongs to Selkies and the nested compositor socket is normally `wayland-0`.
 - **Pelorus has no window geometry in KDE, XFCE, or Sway:** expected with the preserved nested desktop model (`SELKIES_WM=false`). Pelorus still serves its UI and can use screenshots and accessibility data.
+- **Pelorus geometry mode:** use `bash setup.sh pelorus`; confirm the log reports the built-in Selkies WM and that the session uses `SELKIES_WM=true` and `SELKIES_DESKTOP=true`.
 - **Authentication prompt does not work:** rerun setup with `PASSWORD=...`; the password is stored in `~/.config/selkies/basic-auth-password` with mode 0600.
 - **HTTPS certificate warning:** the default snakeoil certificate is self-signed; configure a trusted certificate using `SELKIES_HTTPS_CERT` and `SELKIES_HTTPS_KEY`.
 - **Missing audio:** confirm PulseAudio virtual sinks with `pactl list short sinks` and that PipeWire remains masked.

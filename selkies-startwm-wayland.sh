@@ -92,6 +92,38 @@ DESKTOP_ENVIRONMENT="${DESKTOP_ENVIRONMENT:-kde}"
 DESKTOP_ENV_LOWER="${DESKTOP_ENVIRONMENT,,}"
 echo "[selkies-session] Target desktop environment: ${DESKTOP_ENV_LOWER}"
 
+# Selkies Desktop uses the in-process Selkies window manager. Do not start a
+# second Wayland compositor here; Selkies owns the application windows directly.
+if [ "${DESKTOP_ENV_LOWER}" = "pelorus" ]; then
+  echo "[selkies-session] Using the built-in Selkies window manager and desktop shell"
+
+  if command -v dbus-update-activation-environment >/dev/null 2>&1; then
+    dbus-update-activation-environment --systemd --all 2>/dev/null \
+      || dbus-update-activation-environment --all 2>/dev/null || true
+  fi
+
+  case "${PELORUS,,}" in
+    true|locked)
+      dbus-send --session --dest=org.a11y.Bus --type=method_call \
+        --print-reply /org/a11y/bus org.freedesktop.DBus.Properties.Set \
+        string:org.a11y.Status string:IsEnabled variant:boolean:true 2>/dev/null || true
+
+      if ! pgrep -x at-spi2-registryd >/dev/null 2>&1; then
+        for atspi in /usr/libexec/at-spi2-registryd /usr/lib/at-spi2-core/at-spi2-registryd; do
+          if [ -x "$atspi" ]; then
+            "$atspi" &
+            break
+          fi
+        done
+      fi
+      ;;
+  esac
+
+  # The Selkies process launches and supervises the built-in shell. Keep this
+  # session command alive for the lifetime of the user service.
+  exec sleep infinity
+fi
+
 # Disable screen blanking / powerdown
 setterm blank 0 2>/dev/null || true
 setterm powerdown 0 2>/dev/null || true
@@ -516,7 +548,7 @@ GTK3_CFG
 fi
 
 # Accessibility flags for Pelorus AI navigator
-if [ "${PELORUS,,}" = "true" ]; then
+if [[ "${PELORUS,,}" == "true" || "${PELORUS,,}" == "locked" ]]; then
   export QT_ACCESSIBILITY=1
   export QT_LINUX_ACCESSIBILITY_ALWAYS_ON=1
   export GTK_MODULES=gail:atk-bridge
@@ -659,7 +691,7 @@ for polkit_agent in \
 done
 
 # 7. Accessibility initialization for in-process Pelorus
-if [ "${PELORUS,,}" = "true" ]; then
+if [[ "${PELORUS,,}" == "true" || "${PELORUS,,}" == "locked" ]]; then
   echo "[selkies-session] Initializing accessibility for in-process Pelorus..."
 
   # Enable accessibility property on D-Bus
