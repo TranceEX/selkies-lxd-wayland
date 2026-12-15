@@ -49,8 +49,15 @@ HOSTNAME="$(ask 'Container hostname' 'selkies')"
 [[ "$HOSTNAME" =~ ^[a-zA-Z0-9][a-zA-Z0-9.-]{0,62}$ ]] || die 'Invalid hostname.'
 CT_USER="$(ask 'Installer username inside the container' 'piotrek')"
 [[ "$CT_USER" =~ ^[a-z_][a-z0-9_-]*\$?$ ]] || die 'Invalid username.'
-DESKTOP="$(select_item 'Desktop environment: 1) KDE  2) XFCE  3) Sway' 1 KDE XFCE Sway)"
-DESKTOP="${DESKTOP,,}"
+DESKTOP_CHOICE="$(select_item 'Desktop environment' 1 KDE XFCE Sway 'Pelorus (Selkies Desktop, full window geometry)')"
+case "$DESKTOP_CHOICE" in
+  KDE|XFCE|Sway) DESKTOP="${DESKTOP_CHOICE,,}" ;;
+  'Pelorus (Selkies Desktop, full window geometry)') DESKTOP=pelorus ;;
+esac
+case "$DESKTOP" in
+  pelorus) DESKTOP_LABEL='Selkies Desktop / Pelorus (full window geometry)' ;;
+  *) DESKTOP_LABEL="$DESKTOP" ;;
+esac
 
 CPU_COUNT="$(nproc 2>/dev/null || echo 4)"
 (( CPU_COUNT > 4 )) && CPU_COUNT=4
@@ -117,7 +124,7 @@ if [[ "$GPU" == Intel || "$GPU" == NVIDIA ]]; then
   ((${#GPU_NODES[@]})) || die "No $GPU GPU devices were found."
 fi
 
-printf '\nSummary: CT %s (%s), %s vCPU, %s MiB RAM, %s GiB disk, network %s, GPU %s\n' "$CTID" "$HOSTNAME" "$VCPU" "$RAM_MB" "$DISK_GB" "$BRIDGE" "$GPU"
+printf '\nSummary: CT %s (%s), desktop %s, %s vCPU, %s MiB RAM, %s GiB disk, network %s, GPU %s\n' "$CTID" "$HOSTNAME" "$DESKTOP_LABEL" "$VCPU" "$RAM_MB" "$DISK_GB" "$BRIDGE" "$GPU"
 CONFIRM=''
 read -r -p 'Create the container and start the installation? [y/N] ' CONFIRM || true
 [[ "$CONFIRM" =~ ^[yY]$ ]] || die 'Cancelled.'
