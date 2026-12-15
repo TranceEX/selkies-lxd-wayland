@@ -30,6 +30,18 @@ ask_number() {
     printf 'Enter a number from %s to %s.\n' "$min" "$max" >&2
   done
 }
+wait_for_system_bus() {
+  local attempt
+  log "Waiting for the system D-Bus in instance $INSTANCE..."
+  for attempt in {1..90}; do
+    if incus exec "$INSTANCE" -- loginctl list-users --no-legend >/dev/null 2>&1; then
+      log "The system D-Bus is ready in instance $INSTANCE."
+      return 0
+    fi
+    sleep 1
+  done
+  die "Timed out waiting for the system D-Bus in instance '$INSTANCE'. Check systemd, dbus, and systemd-logind inside the instance."
+}
 
 [[ $EUID -eq 0 ]] || die 'Run this script as root or as a user with administrative access to Incus.'
 command -v incus >/dev/null 2>&1 || die 'The incus client was not found. Install and initialize Incus on the host first.'
@@ -99,6 +111,7 @@ incus launch images:debian/13 "$INSTANCE" \
   --config "limits.memory=${RAM_MB}MiB" \
   --config security.nesting=true \
   --config boot.autostart=true
+wait_for_system_bus
 
 incus exec "$INSTANCE" -- apt-get update -qq
 incus exec "$INSTANCE" -- env DEBIAN_FRONTEND=noninteractive apt-get install -yq sudo git dbus-user-session systemd-container tmux
@@ -141,6 +154,7 @@ if [[ "$GPU" == Intel || "$GPU" == NVIDIA ]]; then
       ;;
   esac
   incus start "$INSTANCE"
+  wait_for_system_bus
 fi
 
 log 'Preparing the systemd user session...'
