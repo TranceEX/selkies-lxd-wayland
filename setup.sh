@@ -880,7 +880,7 @@ verify_dri_groups() {
   local video_gid render_gid dev expected_grp expected_gid dev_gid dev_grp has_error=0
   video_gid="$(getent group video | cut -d: -f3)"
   render_gid="$(getent group render | cut -d: -f3)"
-  log "Checking /dev/dri device group IDs (container groups: video=$video_gid, render=$render_gid)..."
+  log "Checking /dev/dri access for '$USER' (container groups: video=$video_gid, render=$render_gid)..."
 
   shopt -s nullglob
   for dev in /dev/dri/card* /dev/dri/renderD*; do
@@ -893,17 +893,21 @@ verify_dri_groups() {
     dev_gid="$(stat -c '%g' "$dev" 2>/dev/null || true)"
     dev_grp="$(stat -c '%G' "$dev" 2>/dev/null || true)"
 
-    if [ "$dev_gid" = "$expected_gid" ]; then
-      echo "[OK] $dev has correct group '$expected_grp' (GID $dev_gid)."
+    if sudo -u "$USER" test -r "$dev" -a -w "$dev"; then
+      if [ "$dev_gid" = "$expected_gid" ]; then
+        echo "[OK] $dev is accessible by '$USER' and has the expected group '$expected_grp' (GID $dev_gid)."
+      else
+        echo "[OK] $dev is accessible by '$USER' (group '$dev_grp', GID $dev_gid; conventional group is '$expected_grp', GID $expected_gid)."
+      fi
     else
-      echo "[ERROR] Invalid group on $dev: found '$dev_grp' (GID $dev_gid), expected '$expected_grp' (GID $expected_gid)." >&2
+      echo "[ERROR] '$USER' cannot read and write $dev (group '$dev_grp', GID $dev_gid; conventional group is '$expected_grp', GID $expected_gid)." >&2
       has_error=1
     fi
   done
   shopt -u nullglob
 
   if [ "$has_error" -eq 1 ]; then
-    echo "[ERROR] Invalid groups on devices in /dev/dri." >&2
+    echo "[ERROR] '$USER' lacks read/write access to one or more devices in /dev/dri." >&2
   fi
 }
 verify_dri_groups
