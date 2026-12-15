@@ -92,12 +92,6 @@ DESKTOP_ENVIRONMENT="${DESKTOP_ENVIRONMENT:-kde}"
 DESKTOP_ENV_LOWER="${DESKTOP_ENVIRONMENT,,}"
 echo "[selkies-session] Target desktop environment: ${DESKTOP_ENV_LOWER}"
 
-# Keep Pelorus disabled for Sway in the preserved nested desktop model.
-if [ "${DESKTOP_ENV_LOWER}" = "sway" ] && [ "${PELORUS,,}" = "true" ]; then
-  echo "[selkies-session] Pelorus is disabled for Sway (set SELKIES_PELORUS=false in selkies.env)"
-  PELORUS=false
-fi
-
 # Disable screen blanking / powerdown
 setterm blank 0 2>/dev/null || true
 setterm powerdown 0 2>/dev/null || true

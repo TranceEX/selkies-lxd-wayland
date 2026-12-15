@@ -1198,14 +1198,8 @@ lxc_title="$(hostname -s 2>/dev/null || true)"
 ui_title="${SELKIES_UI_TITLE:-${TITLE:-$(config_value SELKIES_UI_TITLE TITLE "$lxc_title")}}"
 config_set_quoted SELKIES_UI_TITLE "$ui_title"
 
-# Pelorus is now in-process. Preserve settings from the old env file and disable it for Sway.
+# Pelorus is in-process; preserve its configured setting for every desktop environment.
 pelorus_enabled="${SELKIES_PELORUS:-${PELORUS:-$(config_value SELKIES_PELORUS PELORUS true)}}"
-if [ "$DESKTOP_ENV" = "sway" ]; then
-  if [ "${pelorus_enabled,,}" = "true" ]; then
-    warn "Pelorus has no window geometry with Sway in the selected nested desktop model; disabling it."
-  fi
-  pelorus_enabled=false
-fi
 config_set SELKIES_PELORUS "$pelorus_enabled"
 case "$DESKTOP_ENV" in
   xfce) pelorus_environment='XFCE Desktop (Linux)' ;;
