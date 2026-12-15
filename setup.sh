@@ -739,6 +739,11 @@ COMMON_PACKAGES=(
   python3-gi python3-gi-cairo gir1.2-atspi-2.0 gir1.2-gtk-3.0 foot
 )
 
+# EGL/GBM/DRI/GLES userspace required by the Selkies Wayland capture compositor.
+WAYLAND_GPU_PACKAGES=(
+  libegl1 libegl-mesa0 libgles2 libgl1-mesa-dri libgbm1
+)
+
 ARCH_PACKAGES=()
 if [ "$ARCH" = "x86_64" ]; then
   if [ "$DISTRO" = "debian" ]; then
@@ -757,7 +762,7 @@ if [ "$ARCH" = "x86_64" ]; then
     # Install only EGL/GBM/Wayland userspace glue; never install full apt NVIDIA driver packages
     # (nvidia-driver, libnvidia-encode1, nvidia-vulkan-icd, etc.) to avoid host driver version mismatches.
     log "NVIDIA GPU detected on x86_64 - adding EGL/Wayland userspace packages."
-    ARCH_PACKAGES+=(libegl1 libgbm1 libgles2 libnvidia-egl-wayland1)
+    ARCH_PACKAGES+=(libnvidia-egl-wayland1)
     if apt-cache show libnvidia-egl-gbm1 >/dev/null 2>&1; then
       ARCH_PACKAGES+=(libnvidia-egl-gbm1)
     else
@@ -828,7 +833,8 @@ else
   fi
 fi
 
-sudo DEBIAN_FRONTEND=noninteractive apt install -yq "${COMMON_PACKAGES[@]}" "${ARCH_PACKAGES[@]}" "${DE_PACKAGES[@]}"
+sudo DEBIAN_FRONTEND=noninteractive apt install -yq \
+  "${COMMON_PACKAGES[@]}" "${WAYLAND_GPU_PACKAGES[@]}" "${ARCH_PACKAGES[@]}" "${DE_PACKAGES[@]}"
 sudo apt clean
 
 # Ensure pl_PL.UTF-8 UTF-8 locale is enabled and generated
