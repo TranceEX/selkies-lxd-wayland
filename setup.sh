@@ -315,7 +315,7 @@ nvidia_egl_library_version() {
   local path name
   path="$(nvidia_egl_library_path)" || return 1
   name="$(basename "$path")"
-  [[ "$name" =~ ([0-9]{3}\.[0-9]+\.[0-9]+)$ ]] || return 1
+  [[ "$name" =~ ([0-9]{3}\.[0-9]+(\.[0-9]+)?)$ ]] || return 1
   printf '%s\n' "${BASH_REMATCH[1]}"
 }
 
