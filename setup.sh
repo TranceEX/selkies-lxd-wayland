@@ -31,6 +31,10 @@ SCRIPT_DIR="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
 cd "$SCRIPT_DIR"
 INSTALL_LOG="/tmp/selkies-lxd-wayland-install.log"
 
+log()  { echo "[setup] $*"; }
+warn() { echo "[WARN] $*" >&2; }
+die()  { echo "[ERROR] $*" >&2; exit 1; }
+
 # ---------- Argument parsing ----------
 PACKAGES_ONLY="${PACKAGES_ONLY:-0}"
 SERVICES_ONLY="${SERVICES_ONLY:-0}"
@@ -55,10 +59,6 @@ done
 if [ "$PACKAGES_ONLY" = "1" ] && [ "$SERVICES_ONLY" = "1" ]; then
   die "Cannot specify both --packages-only and --services-only."
 fi
-
-log()  { echo "[setup] $*"; }
-warn() { echo "[WARN] $*" >&2; }
-die()  { echo "[ERROR] $*" >&2; exit 1; }
 
 # ==============================================================================
 # OS detection and validation
@@ -239,8 +239,24 @@ EOF
 # ==============================================================================
 # GPU detection helpers (NVIDIA / DRM render nodes)
 # ==============================================================================
+has_nvidia_drm_node() {
+  local dev major_hex minor_hex major minor vendor sysdev
+  for dev in /dev/dri/renderD*; do
+    [ -e "$dev" ] || continue
+    read -r major_hex minor_hex < <(stat -c '%t %T' "$dev" 2>/dev/null) || continue
+    major=$((16#$major_hex))
+    minor=$((16#$minor_hex))
+    sysdev="/sys/dev/char/${major}:${minor}/device"
+    vendor="$(cat "${sysdev}/vendor" 2>/dev/null || true)"
+    [ "$vendor" = "0x10de" ] && return 0
+  done
+  return 1
+}
+
 has_nvidia_gpu() {
-  [ -e /dev/nvidia0 ] || [ -e /dev/nvidiactl ] || command -v nvidia-smi >/dev/null 2>&1
+  [ -e /dev/nvidia0 ] || [ -e /dev/nvidiactl ] \
+    || command -v nvidia-smi >/dev/null 2>&1 \
+    || has_nvidia_drm_node
 }
 
 has_nvidia_devices() {
@@ -282,21 +298,62 @@ has_nvidia_userspace() {
   return 1
 }
 
-has_dri_render_node() {
-  local dev
-  shopt -s nullglob
+nvidia_kernel_version() {
+  grep -oE '[0-9]{3}\.[0-9]+(\.[0-9]+)?' /proc/driver/nvidia/version 2>/dev/null | head -n1 || true
+}
+
+nvidia_egl_library_path() {
+  local ldconfig_bin path
+  ldconfig_bin="$(find_ldconfig)"
+  [ -n "$ldconfig_bin" ] || return 1
+  path="$("$ldconfig_bin" -p 2>/dev/null | awk '/libEGL_nvidia\.so\.0/ {print $NF; exit}')"
+  [ -n "$path" ] || return 1
+  readlink -f "$path" 2>/dev/null
+}
+
+nvidia_egl_library_version() {
+  local path name
+  path="$(nvidia_egl_library_path)" || return 1
+  name="$(basename "$path")"
+  [[ "$name" =~ ([0-9]{3}\.[0-9]+\.[0-9]+)$ ]] || return 1
+  printf '%s\n' "${BASH_REMATCH[1]}"
+}
+
+has_nvidia_egl_userspace() {
+  local library kernel_version userspace_version
+  library="$(nvidia_egl_library_path)" || return 1
+  [ -f "$library" ] || return 1
+  [ -f /usr/share/glvnd/egl_vendor.d/10_nvidia.json ] \
+    || [ -f /etc/glvnd/egl_vendor.d/10_nvidia.json ] || return 1
+
+  kernel_version="$(nvidia_kernel_version)"
+  if [ -n "$kernel_version" ]; then
+    userspace_version="$(nvidia_egl_library_version)" || return 1
+    [ "$kernel_version" = "$userspace_version" ] || return 1
+  fi
+  return 0
+}
+
+has_usable_render_node() {
+  local dev major_hex minor_hex major minor vendor sysdev
   for dev in /dev/dri/renderD*; do
-    if [ -e "$dev" ]; then
-      shopt -u nullglob
+    [ -e "$dev" ] || continue
+    read -r major_hex minor_hex < <(stat -c '%t %T' "$dev" 2>/dev/null) || continue
+    major=$((16#$major_hex))
+    minor=$((16#$minor_hex))
+    sysdev="/sys/dev/char/${major}:${minor}/device"
+    vendor="$(cat "${sysdev}/vendor" 2>/dev/null || true)"
+    if [ "$vendor" = "0x10de" ]; then
+      has_nvidia_egl_userspace && return 0
+    elif [[ "$vendor" =~ ^0x[[:xdigit:]]+$ ]]; then
       return 0
     fi
   done
-  shopt -u nullglob
   return 1
 }
 
 has_working_gpu() {
-  (has_nvidia_devices && has_nvidia_userspace) || has_dri_render_node
+  (has_nvidia_devices && has_nvidia_egl_userspace) || has_usable_render_node
 }
 
 # ==============================================================================
@@ -870,16 +927,20 @@ EOF
 }
 
 verify_nvidia_userspace() {
-  if ! has_nvidia_devices; then
+  if ! has_nvidia_devices && ! has_nvidia_drm_node; then
     return 0
   fi
 
   if has_nvidia_userspace; then
-    echo "[OK] NVIDIA userspace libraries detected"
     configure_nvidia_gbm_egl
+    if has_nvidia_egl_userspace; then
+      echo "[OK] NVIDIA EGL userspace libraries detected"
+    else
+      warn "NVIDIA devices are present, but EGL userspace is missing or does not match the kernel driver."
+    fi
   else
-    warn "NVIDIA device nodes (/dev/nvidia*) detected, but NVIDIA userspace libraries are missing (typical for a fresh Proxmox LXC)."
-    warn "  On the Proxmox host: ensure 'options nvidia-drm modeset=1' is enabled and pass both /dev/nvidia* and /dev/dri/* into the container."
+    warn "NVIDIA device nodes were detected, but NVIDIA userspace libraries are missing."
+    warn "  On the container host: pass the required /dev/nvidia* and /dev/dri/* devices into this container."
     warn "  Inside the LXC container: install the exact same driver version as on the host with:"
     warn "    NVIDIA-Linux-x86_64-<HOST_VERSION>.run --no-kernel-module --no-x-check --silent"
   fi
@@ -1036,6 +1097,11 @@ if [ -d "$SELKIES_ROOTFS/proot-apps" ]; then
     [ -e "$bundled_file" ] || continue
     [ "$(basename "$bundled_file")" = "proot-apps" ] && continue
     cp -a "$bundled_file" "$HOME/.local/bin/"
+    copied_helper="$HOME/.local/bin/$(basename "$bundled_file")"
+    if [ -f "$copied_helper" ]; then
+      # rclone does not preserve executable mode bits for bundled helper files.
+      chmod 755 "$copied_helper"
+    fi
   done
   if [ ! -f "$SCRIPT_DIR/proot-apps" ]; then
     die "Repository proot-apps script not found at $SCRIPT_DIR/proot-apps."
@@ -1166,6 +1232,54 @@ config_remove() {
   mv "$tmp" "$file"
 }
 
+remove_managed_nvidia_egl_pin() {
+  local current
+  current="$(config_read "$HOME/.config/selkies/selkies.env" __EGL_VENDOR_LIBRARY_FILENAMES)"
+  # Remove only the NVIDIA pin managed by this installer; preserve other user-selected vendors.
+  if [ "$current" = "/usr/share/glvnd/egl_vendor.d/10_nvidia.json" ]; then
+    config_remove __EGL_VENDOR_LIBRARY_FILENAMES
+  fi
+}
+
+configure_nvidia_egl() {
+  local kernel_version userspace_version library json
+
+  if ! has_nvidia_devices && ! has_nvidia_drm_node; then
+    remove_managed_nvidia_egl_pin
+    return 0
+  fi
+
+  library="$(nvidia_egl_library_path || true)"
+  json="/usr/share/glvnd/egl_vendor.d/10_nvidia.json"
+  if [ -z "$library" ] || [ ! -f "$library" ] || [ ! -f "$json" ]; then
+    warn "NVIDIA EGL userspace or $json is missing; not pinning the EGL vendor."
+    remove_managed_nvidia_egl_pin
+    return 0
+  fi
+
+  kernel_version="$(nvidia_kernel_version)"
+  userspace_version="$(nvidia_egl_library_version || true)"
+  if [ -n "$kernel_version" ]; then
+    if [ -z "$userspace_version" ]; then
+      warn "Could not determine the NVIDIA EGL library version; not pinning the EGL vendor."
+      remove_managed_nvidia_egl_pin
+      return 0
+    fi
+    if [ "$kernel_version" != "$userspace_version" ]; then
+      warn "NVIDIA version mismatch: kernel module $kernel_version vs EGL userspace $userspace_version; not pinning the EGL vendor."
+      remove_managed_nvidia_egl_pin
+      return 0
+    fi
+  fi
+
+  config_set __EGL_VENDOR_LIBRARY_FILENAMES "$json"
+  if [ -n "$kernel_version" ]; then
+    log "Pinned EGL vendor to NVIDIA ($json, driver $userspace_version)."
+  else
+    log "Pinned EGL vendor to NVIDIA ($json); kernel module version is not exposed in this container."
+  fi
+}
+
 created_selkies_env=0
 if [ ! -f ~/.config/selkies/selkies.env ]; then
   created_selkies_env=1
@@ -1175,6 +1289,7 @@ fi
 
 # Prefer explicit installer values, then the current config, then its pre-upgrade backup.
 config_set DESKTOP_ENVIRONMENT "$DESKTOP_ENV"
+configure_nvidia_egl
 
 backup_kwin_compose="$(config_read "$HOME/.config/selkies/selkies.env.bak" KWIN_COMPOSE)"
 desired_kwin_compose="${KWIN_COMPOSE:-}"
@@ -1302,7 +1417,7 @@ else
   config_set SELKIES_ENABLE_BASIC_AUTH false
   config_remove SELKIES_BASIC_AUTH_USER
   config_remove SELKIES_BASIC_AUTH_PASSWORD_FILE
-  rm -f /etc/nginx/.htpasswd
+  sudo rm -f /etc/nginx/.htpasswd
 fi
 
 # Keep the nested desktop on the capture compositor's second socket.
@@ -1366,6 +1481,13 @@ for legacy_key in CUSTOM_WS_PORT CUSTOM_PORT CUSTOM_HTTPS_PORT SUBFOLDER DASHBOA
   config_remove "$legacy_key"
 done
 chmod 600 ~/.config/selkies/selkies.env
+if [ -f "$HOME/.local/bin/proot-apps" ] && [ ! -x "$HOME/.local/bin/ncat" ]; then
+  warn "ncat is not executable; proot-apps may fail to start app control sockets."
+fi
+if ! grep -Fxq '__EGL_VENDOR_LIBRARY_FILENAMES=/usr/share/glvnd/egl_vendor.d/10_nvidia.json' \
+  "$HOME/.config/selkies/selkies.env"; then
+  log "NVIDIA EGL vendor not pinned (no validated NVIDIA EGL userspace)."
+fi
 printf '[INFO] Selkies configuration migrated: HTTP %s, HTTPS %s, Pelorus %s.\n' \
   "$http_port" "$https_port" "$pelorus_enabled"
 
