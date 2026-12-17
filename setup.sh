@@ -730,6 +730,18 @@ if [ "$SELKIES_ONLY" = "1" ]; then
 else
   echo "--- Updating repositories and installing system packages for $DESKTOP_ENV on $DISTRO_LABEL ---"
 fi
+
+# Repair Google APT permissions before apt drops privileges to verify signatures.
+google_chrome_keyring=/usr/share/keyrings/google-chrome.gpg
+google_chrome_source=/etc/apt/sources.list.d/google-chrome.list
+if sudo test -e "$google_chrome_keyring"; then
+  sudo chmod 0755 /usr/share/keyrings
+  sudo chmod 0644 "$google_chrome_keyring"
+fi
+if sudo test -e "$google_chrome_source"; then
+  sudo chmod 0644 "$google_chrome_source"
+fi
+
 sudo apt update
 
 COMMON_PACKAGES=(
