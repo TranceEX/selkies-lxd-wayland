@@ -315,12 +315,19 @@ The installer migrates existing settings and preserves unrelated values. Changes
 | | `SELKIES_FILE_TRANSFERS` | `upload,download` | Enables file transfers in the web client. |
 | | `SELKIES_COMMAND_ENABLED` | `true` | Enables the Apps/Launcher sidebar commands. |
 | **Pelorus** | `SELKIES_PELORUS` | `true` | Enables Pelorus within the Selkies process for every mode; set to `false` to disable it. |
+| **Diagnostics** | `SELKIES_DEBUG` | `true` | Enables Selkies debug diagnostics. The user service writes stdout/stderr to `/var/log/pelorus/selkies.log`. |
 | | `SELKIES_PELORUS_PROVIDER` / `SELKIES_PELORUS_ENDPOINT` | Ollama / `http://localhost:11434/v1` | LLM provider configuration. |
 | | `SELKIES_PELORUS_MODEL` / `SELKIES_PELORUS_API_KEY` | `gemma4:12b` / empty | Model and optional provider credential. |
 | **Computer Use** | `SELKIES_COMPUTER_USE_BIND` | `5000` | Computer Use API bind port. |
 | | `SELKIES_COMPUTER_USE_TOKEN` | *(auto-generated)* | Bearer token protecting Computer Use. |
 
 ---
+
+### Pelorus logging
+
+The installer stores Selkies service diagnostics in `/var/log/pelorus/selkies.log`, enables `SELKIES_DEBUG=true` by default, and installs a logrotate rule for `*.log` files in that directory. Rotated logs are compressed and retained indefinitely (`rotate -1`); remove old archives manually if storage needs to be reclaimed. Files are readable only by the session user.
+
+This file is a process log, not a Pelorus conversation transcript. The bundled Selkies/Pelorus source currently provides no documented server-side option to persist prompts, visible model responses, tool calls, results, or screenshots to `/var/log/pelorus/data.log`. Capturing that activity requires adding and maintaining instrumentation in the upstream Selkies/Pelorus source and installing a custom versioned bundle. Private model chain-of-thought is not exposed as a supported transcript; a future activity log should record only user prompts, visible responses, tool activity/results, errors, and artifact references, with credentials redacted.
 
 ## Security Notice
 

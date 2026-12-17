@@ -10,6 +10,8 @@ Restart=always
 RestartSec=3
 TimeoutStopSec=20
 EnvironmentFile=-%h/.config/selkies/selkies.env
+StandardOutput=append:/var/log/pelorus/selkies.log
+StandardError=append:/var/log/pelorus/selkies.log
 Environment=DBUS_SESSION_BUS_ADDRESS=unix:path=%t/bus
 Environment=PULSE_SERVER=unix:%t/pulse/native
 Environment=BWRAP=%h/.local/bin/bwrap

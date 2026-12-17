@@ -146,7 +146,7 @@ reexec_as_user_if_root() {
   local envs="" v
   for v in DESKTOP_ENV INSTALL_CHROME CHROME_EXTRA_FLAGS PASSWORD CUSTOM_PORT CUSTOM_HTTPS_PORT SUBFOLDER \
            DISABLE_IPV6 SELKIES_FILE_TRANSFERS HARDEN_DESKTOP PELORUS SELKIES_PELORUS SELKIES_IMAGE KEEP_SELKIES_IMAGE SERVICES_ONLY PACKAGES_ONLY SELKIES_ONLY SKIP_CLEANUP \
-           SELKIES_PORT SELKIES_HTTPS_PORT SELKIES_HTTPS_CERT SELKIES_HTTPS_KEY SELKIES_SUBFOLDER \
+           SELKIES_PORT SELKIES_HTTPS_PORT SELKIES_HTTPS_CERT SELKIES_HTTPS_KEY SELKIES_SUBFOLDER SELKIES_DEBUG \
            SELKIES_PUBLIC SELKIES_ADDR SELKIES_COMPUTER_USE_BIND SELKIES_COMPUTER_USE_TOKEN SELKIES_COMMAND_ENABLED \
            SELKIES_PELORUS_PROVIDER SELKIES_PELORUS_ENDPOINT SELKIES_PELORUS_MODEL SELKIES_PELORUS_API_KEY \
            TITLE SELKIES_UI_TITLE KWIN_COMPOSE; do
@@ -733,7 +733,7 @@ fi
 sudo apt update
 
 COMMON_PACKAGES=(
-  acl curl git libepoxy0 locales locales-all pipx pulseaudio pulseaudio-utils ssl-cert unzip
+  acl curl git libepoxy0 locales locales-all logrotate pipx pulseaudio pulseaudio-utils ssl-cert unzip
   x11-xkb-utils xcvt xdotool xclip xsel xwayland
   at-spi2-core dbus-user-session wl-clipboard python3 python3-pip
   python3-gi python3-gi-cairo gir1.2-atspi-2.0 gir1.2-gtk-3.0 foot
@@ -1320,6 +1320,8 @@ fi
 
 # Prefer explicit installer values, then the current config, then its pre-upgrade backup.
 config_set DESKTOP_ENVIRONMENT "$DESKTOP_ENV"
+selkies_debug="${SELKIES_DEBUG:-$(config_value SELKIES_DEBUG '' true)}"
+config_set SELKIES_DEBUG "$selkies_debug"
 configure_nvidia_egl
 
 backup_kwin_compose="$(config_read "$HOME/.config/selkies/selkies.env.bak" KWIN_COMPOSE)"
@@ -1614,6 +1616,33 @@ fi
 rm -f ~/.config/systemd/user/xvfb.service
 
 cp selkies.service ~/.config/systemd/user/selkies.service
+
+# Keep service diagnostics in a private, persistent log directory.
+sudo install -d -o "$USER" -g "$(id -gn)" -m 0700 /var/log/pelorus
+sudo touch /var/log/pelorus/selkies.log
+sudo chown "$USER:$(id -gn)" /var/log/pelorus/selkies.log
+sudo chmod 0600 /var/log/pelorus/selkies.log
+
+# Rotate diagnostic and future Pelorus activity logs without expiring history.
+if command -v logrotate >/dev/null 2>&1; then
+  sudo tee /etc/logrotate.d/pelorus > /dev/null <<EOF
+/var/log/pelorus/*.log {
+    daily
+    size 25M
+    rotate -1
+    missingok
+    notifempty
+    compress
+    delaycompress
+    copytruncate
+    su $USER $(id -gn)
+    create 0600 $USER $(id -gn)
+}
+EOF
+  sudo chmod 0644 /etc/logrotate.d/pelorus
+else
+  warn "logrotate is unavailable; Pelorus logs will not be rotated."
+fi
 
 # 19. Enable and start systemd user services
 # Re-verify the session right before using systemctl --user
