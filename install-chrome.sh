@@ -82,6 +82,17 @@ if [ "$FLAGS_ONLY" != "1" ]; then
   command -v sudo >/dev/null 2>&1 || die "'sudo' not found. As root: apt install sudo && usermod -aG sudo $USER"
   sudo -v || die "User '$USER' does not have sudo privileges."
 
+  # Repair permissions before APT drops privileges to verify repository signatures.
+  google_keyring=/usr/share/keyrings/google-chrome.gpg
+  google_source=/etc/apt/sources.list.d/google-chrome.list
+  if sudo test -e "$google_keyring"; then
+    sudo chmod 0755 /usr/share/keyrings
+    sudo chmod 0644 "$google_keyring"
+  fi
+  if sudo test -e "$google_source"; then
+    sudo chmod 0644 "$google_source"
+  fi
+
   # ---------- Packages ----------
   log "Enabling APT non-free component and installing VA-API drivers..."
   if [ -f /etc/apt/sources.list.d/debian.sources ]; then
@@ -100,11 +111,22 @@ if [ "$FLAGS_ONLY" != "1" ]; then
   # ---------- Google APT repository ----------
   log "Configuring the Google Chrome APT repository..."
   sudo install -d -m 0755 /usr/share/keyrings
+  keyring_tmp=""
+  source_tmp=""
+  cleanup_google_repo_temps() {
+    [ -z "$keyring_tmp" ] || rm -f -- "$keyring_tmp"
+    [ -z "$source_tmp" ] || rm -f -- "$source_tmp"
+  }
+  trap cleanup_google_repo_temps EXIT
+  keyring_tmp="$(mktemp)"
+  source_tmp="$(mktemp)"
   curl -fsSL https://dl.google.com/linux/linux_signing_key.pub \
-    | sudo gpg --dearmor --yes -o /usr/share/keyrings/google-chrome.gpg
-  sudo chmod 0644 /usr/share/keyrings/google-chrome.gpg
-  echo "deb [arch=amd64 signed-by=/usr/share/keyrings/google-chrome.gpg] https://dl.google.com/linux/chrome/deb/ stable main" \
-    | sudo tee /etc/apt/sources.list.d/google-chrome.list >/dev/null
+    | gpg --dearmor --yes --output "$keyring_tmp"
+  printf '%s\n' "deb [arch=amd64 signed-by=$google_keyring] https://dl.google.com/linux/chrome/deb/ stable main" > "$source_tmp"
+  sudo install -o root -g root -m 0644 "$keyring_tmp" "$google_keyring"
+  sudo install -o root -g root -m 0644 "$source_tmp" "$google_source"
+  cleanup_google_repo_temps
+  trap - EXIT
 
   log "Installing/upgrading google-chrome-stable..."
   sudo apt update
