@@ -102,6 +102,7 @@ if [ "$FLAGS_ONLY" != "1" ]; then
   sudo install -d -m 0755 /usr/share/keyrings
   curl -fsSL https://dl.google.com/linux/linux_signing_key.pub \
     | sudo gpg --dearmor --yes -o /usr/share/keyrings/google-chrome.gpg
+  sudo chmod 0644 /usr/share/keyrings/google-chrome.gpg
   echo "deb [arch=amd64 signed-by=/usr/share/keyrings/google-chrome.gpg] https://dl.google.com/linux/chrome/deb/ stable main" \
     | sudo tee /etc/apt/sources.list.d/google-chrome.list >/dev/null
 
