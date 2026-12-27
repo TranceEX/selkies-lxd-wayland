@@ -21,7 +21,8 @@ Supports **KDE Plasma**, **XFCE**, and **Sway** as nested desktops, plus the bui
   - **XFCE**: Uses **Labwc** (wlroots-based stacking compositor) nested client on `wayland-1`, hosting the application socket and XWayland.
   - **Sway**: Uses **Sway** (wlroots-based i3-compatible tiling compositor) nested client on `wayland-1`, hosting the application socket and XWayland. Ships with a **Waybar** top bar and a clickable **Menu** launcher (`wofi`).
   - The application socket is normally `wayland-0`. wlroots compositors (Sway, Labwc) pick the first free `wayland-N` name themselves, so the session script detects the real name and, if it differs, links `wayland-0` to it (see [Nested compositor socket](#nested-compositor-socket)).
-- **In-process Pelorus AI navigation**: Selkies 2.3.0 serves Pelorus at `/pelorus/` and `/api/pelorus` on the desktop listener and uses AT-SPI2 / D-Bus plus the Computer Use API. KDE, XFCE, and Sway retain their nested desktop model, where Pelorus has screenshots and accessibility data but no window geometry. The separate `pelorus` mode uses Selkies' built-in desktop and window manager, which supplies geometry.
+- **In-process Pelorus AI navigation**: Selkies 2.3.1 serves Pelorus at `/pelorus/` and `/api/pelorus` on the desktop listener and uses AT-SPI2 / D-Bus plus the Computer Use API. KDE, XFCE, and Sway retain their nested desktop model, where Pelorus has screenshots and accessibility data but no window geometry. The separate `pelorus` mode uses Selkies' built-in desktop and window manager, which supplies geometry.
+- **Browser file dialogs and crisp still screens**: Selkies 2.3.1 opens supported desktop portal file dialogs in the browser and enables lossless paint-over for still screens by default. Both can be disabled with `SELKIES_FILE_DIALOGS=false` or `SELKIES_VIDEO_LOSSLESS_STILL=false`.
 - **Proxmox & LXD Native**: Runs as an unprivileged or privileged LXC container; handles `systemd --user` sessions automatically even when initiated via `pct enter` or `su`.
 - **Hardware GPU Acceleration & Video Decoding**:
   - Automatic `/dev/dri` device verification (`video` and `render` group IDs).
@@ -37,7 +38,7 @@ Supports **KDE Plasma**, **XFCE**, and **Sway** as nested desktops, plus the bui
 ## Architecture Overview
 
 ```
-Browser ── HTTP :3000 / HTTPS :3001 ── Selkies 2.3.0
+Browser ── HTTP :3000 / HTTPS :3001 ── Selkies 2.3.1
                                          ├─ embedded web client and WebSockets
                                          ├─ Pelorus UI/API (when enabled)
                                          ├─ Pixelflux Wayland compositor (:5000 Computer Use API)
@@ -54,15 +55,17 @@ Selkies serves the browser client, HTTPS, WebSockets, and Pelorus directly. Ngin
 
 ### 1. Supported Operating Systems & Selkies Images
 
-The installer detects the OS automatically from `/etc/os-release` and selects the matching LinuxServer.io Selkies 2.3.0 image. Only the following combinations are supported:
+The installer detects the OS automatically from `/etc/os-release` and selects the matching pinned LinuxServer.io image containing Selkies 2.3.1. Only the following combinations are supported:
 
 | OS | Selkies Image |
 |---|---|
-| **Debian 13 (Trixie)** | `lsiobase/selkies:debiantrixie-beebdfae-ls155` |
-| **Ubuntu 26.04 LTS (Resolute Raccoon)** | `lsiobase/selkies:ubunturesolute-ecbf2e50-ls62` |
+| **Debian 13 (Trixie)** | `lsiobase/selkies:debiantrixie-373b7f50-ls158` |
+| **Ubuntu 26.04 LTS (Resolute Raccoon)** | `lsiobase/selkies:ubunturesolute-e3b5c547-ls65` |
 
 > [!NOTE]
 > Any other OS version causes an immediate error with a list of supported systems. You can override the auto-detected image by passing `SELKIES_IMAGE=<image:tag>` as an environment variable.
+
+The installer verifies the extracted bundle reports Selkies 2.3.1 before copying it into the system.
 
 ### 2. Supported Environments
 - **Host**: Proxmox VE, LXD, or vanilla LXC.
@@ -141,7 +144,7 @@ You will see this in `journalctl --user -u selkies`, e.g. `Nested compositor lis
 - Sway is a tiling compositor. The generated setup provides a Waybar top bar with a **Menu** button (`wofi --show drun`); `Alt+D` opens the same launcher and `Alt+Enter` opens `foot` by default. Set `SWAY_MOD=Mod4` in `~/.config/selkies/selkies.env` to use the Super key instead.
 - Waybar starts after the nested Sway socket and D-Bus activation environment are ready. The Sway portal configuration selects GTK and disables the WLR screen capture portals, which require PipeWire.
 - The installer preserves existing Sway configuration. Pelorus is enabled by default in Sway and can be disabled with `SELKIES_PELORUS=false` in `~/.config/selkies/selkies.env`.
-- The nested desktop model is retained for KDE, XFCE, and Sway. Selkies 2.3.0's in-process Pelorus therefore has no window geometry in these sessions; its page, screenshots, and accessibility tree remain available where Pelorus is enabled.
+- The nested desktop model is retained for KDE, XFCE, and Sway. Selkies 2.3.1's in-process Pelorus therefore has no window geometry in these sessions; its page, screenshots, and accessibility tree remain available where Pelorus is enabled.
 - To enable Pelorus window geometry, rerun `bash setup.sh pelorus`. This uses the Selkies Desktop shell and its built-in window manager instead of starting a nested KDE, XFCE, or Sway session.
 - To change desktop environment, rerun `bash setup.sh kde|xfce|sway|pelorus`.
 
@@ -243,7 +246,9 @@ bash setup.sh --no-cleanup
 | `SELKIES_PELORUS` | `true` | Enables the in-process Pelorus feature for KDE, XFCE, or Sway; set to `false` to disable it. |
 | `HARDEN_DESKTOP` | `false` | Disables file transfers and web command execution when true. |
 | `SELKIES_FILE_TRANSFERS` | `upload,download` | Selects enabled file transfer actions. |
-| `SELKIES_IMAGE` | OS-specific 2.3.0 image | Override the image selected for the detected OS. |
+| `SELKIES_FILE_DIALOGS` | `true` | Answers supported desktop portal open/save dialogs in the browser. Uses the enabled upload/download directions; GTK and KDE apps may need their portal integration enabled. Set to `false` to disable. |
+| `SELKIES_VIDEO_LOSSLESS_STILL` | `true` | Adds exact-pixel paint-over for supported still-screen captures. Some capture paths, including zero-copy, cannot provide paint-over; set to `false` to disable. |
+| `SELKIES_IMAGE` | OS-specific pinned 2.3.1 image | Override the image selected for the detected OS; setup verifies its bundled Selkies version. |
 
 ---
 
@@ -313,6 +318,8 @@ The installer migrates existing settings and preserves unrelated values. Changes
 | **Streaming** | `SELKIES_ENCODER` | `h264enc` | Video encoder. |
 | | `SELKIES_FRAMERATE` | `60` | Target stream frame rate. |
 | | `SELKIES_FILE_TRANSFERS` | `upload,download` | Enables file transfers in the web client. |
+| | `SELKIES_FILE_DIALOGS` | `true` | Uses the browser for supported desktop portal open/save dialogs; requires the corresponding upload/download direction to be enabled. GTK and KDE applications may need portal integration enabled. |
+| | `SELKIES_VIDEO_LOSSLESS_STILL` | `true` | Enables exact-pixel paint-over on supported still-screen capture paths. Zero-copy capture cannot provide paint-over. |
 | | `SELKIES_COMMAND_ENABLED` | `true` | Enables the Apps/Launcher sidebar commands. |
 | **Pelorus** | `SELKIES_PELORUS` | `true` | Enables Pelorus within the Selkies process for every mode; set to `false` to disable it. |
 | **Diagnostics** | `SELKIES_DEBUG` | `true` | Enables Selkies debug diagnostics. The user service writes stdout/stderr to `/var/log/pelorus/selkies.log`. |

@@ -145,7 +145,7 @@ reexec_as_user_if_root() {
 
   local envs="" v
   for v in DESKTOP_ENV INSTALL_CHROME CHROME_EXTRA_FLAGS PASSWORD CUSTOM_PORT CUSTOM_HTTPS_PORT SUBFOLDER \
-           DISABLE_IPV6 SELKIES_FILE_TRANSFERS HARDEN_DESKTOP PELORUS SELKIES_PELORUS SELKIES_IMAGE KEEP_SELKIES_IMAGE SERVICES_ONLY PACKAGES_ONLY SELKIES_ONLY SKIP_CLEANUP \
+           DISABLE_IPV6 SELKIES_FILE_TRANSFERS SELKIES_FILE_DIALOGS SELKIES_VIDEO_LOSSLESS_STILL HARDEN_DESKTOP PELORUS SELKIES_PELORUS SELKIES_IMAGE KEEP_SELKIES_IMAGE SERVICES_ONLY PACKAGES_ONLY SELKIES_ONLY SKIP_CLEANUP \
            SELKIES_PORT SELKIES_HTTPS_PORT SELKIES_HTTPS_CERT SELKIES_HTTPS_KEY SELKIES_SUBFOLDER SELKIES_DEBUG \
            SELKIES_PUBLIC SELKIES_ADDR SELKIES_COMPUTER_USE_BIND SELKIES_COMPUTER_USE_TOKEN SELKIES_COMMAND_ENABLED \
            SELKIES_PELORUS_PROVIDER SELKIES_PELORUS_ENDPOINT SELKIES_PELORUS_MODEL SELKIES_PELORUS_API_KEY \
@@ -1032,11 +1032,11 @@ pipx install udocker 2>/dev/null || pipx upgrade udocker 2>/dev/null || true
 # Select the appropriate LinuxServer.io Selkies base image for the detected OS
 if [ -z "${SELKIES_IMAGE:-}" ]; then
   if [ "$DISTRO" = "ubuntu" ]; then
-    SELKIES_IMAGE="lsiobase/selkies:ubunturesolute-ecbf2e50-ls62"
-    echo "[INFO] Using Ubuntu Resolute Raccoon Selkies 2.3.0 image: $SELKIES_IMAGE"
+    SELKIES_IMAGE="lsiobase/selkies:ubunturesolute-e3b5c547-ls65"
+    echo "[INFO] Using Ubuntu Resolute Raccoon Selkies 2.3.1 image: $SELKIES_IMAGE"
   else
-    SELKIES_IMAGE="lsiobase/selkies:debiantrixie-beebdfae-ls155"
-    echo "[INFO] Using Debian Trixie Selkies 2.3.0 image: $SELKIES_IMAGE"
+    SELKIES_IMAGE="lsiobase/selkies:debiantrixie-373b7f50-ls158"
+    echo "[INFO] Using Debian Trixie Selkies 2.3.1 image: $SELKIES_IMAGE"
   fi
 fi
 pull_selkies_image() {
@@ -1107,8 +1107,15 @@ fi
 echo "Located image rootfs: $SELKIES_ROOTFS"
 
 if [ ! -x "$SELKIES_ROOTFS/opt/selkies/bin/selkies" ]; then
-  die "Selkies 2.3.0 bundle not found at $SELKIES_ROOTFS/opt/selkies/bin/selkies. Check SELKIES_IMAGE."
+  die "Selkies bundle not found at $SELKIES_ROOTFS/opt/selkies/bin/selkies. Check SELKIES_IMAGE."
 fi
+if ! selkies_version_output="$("$SELKIES_ROOTFS/opt/selkies/bin/selkies" --version 2>&1)"; then
+  die "Could not read the Selkies version from $SELKIES_IMAGE. Check SELKIES_IMAGE."
+fi
+if ! grep -Eq '(^|[^0-9])2[.]3[.]1([^0-9]|$)' <<<"$selkies_version_output"; then
+  die "SELKIES_IMAGE must contain Selkies 2.3.1; got: $selkies_version_output"
+fi
+echo "[OK] Verified Selkies 2.3.1 from $SELKIES_IMAGE"
 
 echo "--- Copying Selkies bundle and libraries ---"
 sudo mkdir -p /opt/selkies
@@ -1412,7 +1419,7 @@ else
   config_remove SELKIES_ADDR
 fi
 
-# Selkies 2.3.0's server owns TLS. Create the default certificate if needed.
+# Selkies 2.3.1's server owns TLS. Create the default certificate if needed.
 https_cert="${SELKIES_HTTPS_CERT:-$(config_value SELKIES_HTTPS_CERT '' /etc/ssl/certs/ssl-cert-snakeoil.pem)}"
 https_key="${SELKIES_HTTPS_KEY:-$(config_value SELKIES_HTTPS_KEY '' /etc/ssl/private/ssl-cert-snakeoil.key)}"
 if [ ! -f "$https_cert" ] || [ ! -f "$https_key" ]; then
@@ -1521,6 +1528,10 @@ if [ "${HARDEN_DESKTOP:-false}" = "true" ]; then
   command_enabled=false
 fi
 config_set SELKIES_FILE_TRANSFERS "$file_transfers"
+file_dialogs="${SELKIES_FILE_DIALOGS:-$(config_value SELKIES_FILE_DIALOGS '' true)}"
+video_lossless_still="${SELKIES_VIDEO_LOSSLESS_STILL:-$(config_value SELKIES_VIDEO_LOSSLESS_STILL '' true)}"
+config_set SELKIES_FILE_DIALOGS "$file_dialogs"
+config_set SELKIES_VIDEO_LOSSLESS_STILL "$video_lossless_still"
 config_set SELKIES_COMMAND_ENABLED "$command_enabled"
 config_set SELKIES_ENABLE_DUAL_MODE false
 config_set SELKIES_UI_ICON /usr/share/selkies/www/icon.png
