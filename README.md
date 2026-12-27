@@ -37,16 +37,51 @@ Supports **KDE Plasma**, **XFCE**, and **Sway** as nested desktops, plus the bui
 
 ## Architecture Overview
 
-```
-Browser ── HTTP :3000 / HTTPS :3001 ── Selkies 2.3.1
-                                         ├─ embedded web client and WebSockets
-                                         ├─ Pelorus UI/API (when enabled)
-                                         ├─ Pixelflux Wayland compositor (:5000 Computer Use API)
-                                         └─ nested KDE / XFCE+Labwc / Sway desktop
-                                              └─ applications and XWayland
+```mermaid
+flowchart TD
+    Browser[Browser]
 
-systemd --user: selkies.service runs `selkies session --host`
-                PipeWire + WirePlumber provide audio; pipewire-pulse serves PulseAudio clients
+    subgraph Container["LXC / LXD / Proxmox container"]
+        subgraph Session["systemd --user session"]
+            Selkies["Selkies 2.3.1<br/>selkies.service"]
+            Web["Web client, WebSockets<br/>HTTP :3000 · HTTPS :3001"]
+            Pelorus["Pelorus UI / API<br/>/pelorus/ · /api/pelorus"]
+            Pixelflux["Pixelflux Wayland compositor<br/>Wayland socket: wayland-1"]
+            ComputerUse["Computer Use API<br/>:5000"]
+
+            Selkies --> Web
+            Selkies --> Pelorus
+            Selkies --> Pixelflux
+            Selkies --> ComputerUse
+        end
+
+        subgraph Desktop["Desktop session (choose one mode)"]
+            Nested["Nested compositor<br/>KDE Plasma · XFCE / Labwc · Sway"]
+            AppSocket["Application Wayland socket<br/>usually wayland-0"]
+            Apps["Wayland applications"]
+            XWayland["XWayland"]
+            BuiltIn["Selkies Desktop<br/>built-in desktop and window manager"]
+
+            Nested --> AppSocket
+            AppSocket --> Apps
+            AppSocket --> XWayland
+            BuiltIn --> Apps
+        end
+
+        subgraph Audio["Audio session"]
+            PipeWire["PipeWire"]
+            WirePlumber["WirePlumber<br/>session manager"]
+            PulseCompat["pipewire-pulse<br/>PulseAudio client compatibility"]
+            PipeWire --- WirePlumber
+            PipeWire --- PulseCompat
+        end
+    end
+
+    Browser -->|"HTTP / HTTPS :3000 / :3001"| Web
+    Browser <-->|"WebRTC media"| Selkies
+    Web -->|"display and input"| Pixelflux
+    Pixelflux -->|"Wayland: wayland-1"| Nested
+    Apps -.->|"audio via PulseAudio protocol"| PulseCompat
 ```
 
 Selkies serves the browser client, HTTPS, WebSockets, and Pelorus directly. Nginx is not used.
