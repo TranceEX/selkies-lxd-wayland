@@ -512,7 +512,7 @@ remove_existing_selkies() {
   sudo rm -rf /opt/selkies /lsiopy /usr/share/selkies /proot-apps
   rm -f "$HOME/.local/bin/proot" "$HOME/.local/bin/proot-apps" "$HOME/.local/bin/bwrap" "$HOME/.local/bin/jq" "$HOME/.local/bin/pa-install" 2>/dev/null || true
 
-  # 6. Remove PulseAudio custom configuration
+  # 6. Remove legacy PulseAudio custom configuration
   sudo rm -f /etc/pulse/default.pa.d/selkies.pa
 
   # 7. Remove temporary udocker containers
@@ -745,7 +745,7 @@ fi
 sudo apt update
 
 COMMON_PACKAGES=(
-  acl curl git libepoxy0 locales locales-all logrotate pipx pulseaudio pulseaudio-utils ssl-cert unzip
+  acl curl git libepoxy0 locales locales-all logrotate pipx pipewire pipewire-pulse wireplumber pulseaudio-utils ssl-cert unzip
   x11-xkb-utils xcvt xdotool xclip xsel xwayland
   at-spi2-core dbus-user-session wl-clipboard python3 python3-pip
   python3-gi python3-gi-cairo gir1.2-atspi-2.0 gir1.2-gtk-3.0 foot
@@ -1575,23 +1575,15 @@ printf '[INFO] Selkies configuration migrated: HTTP %s, HTTPS %s, Pelorus %s.\n'
 sudo systemctl disable --now nginx 2>/dev/null || true
 sudo rm -f /etc/nginx/sites-enabled/default /etc/nginx/sites-available/default /etc/nginx/.htpasswd
 
-# 14. Configure PulseAudio services (null-sinks)
-echo "--- Configuring PulseAudio ---"
-sudo mkdir -p /etc/pulse/default.pa.d
-sudo tee /etc/pulse/default.pa.d/selkies.pa > /dev/null <<EOF
-load-module module-null-sink sink_name="output" sink_properties=device.description="output"
-load-module module-null-sink sink_name="input" sink_properties=device.description="input"
-set-default-sink output
-set-default-source input.monitor
-EOF
-
-# 15. Disable PipeWire in favor of PulseAudio
-# --global works without an active session and applies to all users (mask in /etc/systemd/user)
+# 14. Configure PipeWire and WirePlumber
+echo "--- Configuring PipeWire and WirePlumber ---"
+# Remove old global masks so upgraded installations can start PipeWire.
 PW_UNITS=(pipewire.service pipewire.socket wireplumber.service pipewire-pulse.service pipewire-pulse.socket)
-sudo systemctl --global mask "${PW_UNITS[@]}" 2>/dev/null || warn "Failed to mask PipeWire (--global)"
-# Stop anything already running in the current session
-systemctl --user stop "${PW_UNITS[@]}" 2>/dev/null || true
-echo "[OK] PipeWire masked - PulseAudio remains the only sound server."
+sudo systemctl --global unmask "${PW_UNITS[@]}" 2>/dev/null || warn "Failed to remove global PipeWire masks"
+systemctl --user unmask "${PW_UNITS[@]}" 2>/dev/null || true
+# Retire a running PulseAudio daemon; pipewire-pulse provides its client protocol.
+systemctl --user disable --now pulseaudio.service pulseaudio.socket 2>/dev/null || true
+echo "[OK] PipeWire with WirePlumber configured; PulseAudio compatibility is provided by pipewire-pulse."
 
 # 16. Prepare mapped input devices (formerly handled by 02-init-selkies-config.sh)
 echo "--- Preparing mapped gamepad input devices ---"
@@ -1672,13 +1664,9 @@ fi
 ensure_user_session hard
 sudo loginctl enable-linger "$USER"
 
-# PipeWire (in case of --services-only mode) - global mask
-sudo systemctl --global mask pipewire.service pipewire.socket wireplumber.service \
-  pipewire-pulse.service pipewire-pulse.socket 2>/dev/null || true
-
 systemctl --user daemon-reexec
 systemctl --user daemon-reload
-systemctl --user enable --now pulseaudio selkies
+systemctl --user enable --now pipewire.socket pipewire-pulse.socket wireplumber.service selkies
 
 echo "=== Installation completed successfully! ($(date -Is)) ==="
 echo "Installation log saved to: $INSTALL_LOG"
@@ -1688,4 +1676,4 @@ if [ "$(config_read "$HOME/.config/selkies/selkies.env" SELKIES_PELORUS)" = "tru
   echo "  Pelorus AI: https://<container_ip>:3001/pelorus/"
 fi
 echo
-echo "Check services:  systemctl --user status pulseaudio selkies"
+echo "Check services:  systemctl --user status pipewire pipewire-pulse wireplumber selkies"

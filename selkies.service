@@ -1,7 +1,7 @@
 [Unit]
 Description=Selkies streaming and desktop session (Wayland)
-Requires=pulseaudio.service
-After=pulseaudio.service
+Requires=pipewire.socket pipewire-pulse.socket wireplumber.service
+After=pipewire.socket pipewire-pulse.socket wireplumber.service
 
 [Service]
 ExecStart=/opt/selkies/bin/selkies session --host --wayland-session=/usr/local/bin/selkies-startwm-wayland.sh

@@ -30,7 +30,7 @@ Supports **KDE Plasma**, **XFCE**, and **Sway** as nested desktops, plus the bui
   - Software rendering fallback (`KWIN_COMPOSE=Q` with multi-threaded `llvmpipe`) when no GPU is attached.
 - **Google Chrome Integration**: Optional automated installation with native Wayland flags, basic password store, and VA-API hardware decoding enabled.
 - **Persistent User Applications (`proot-apps`)**: Pre-configured support for user-level rootless applications, accessible directly from the Selkies web sidebar ("Apps" menu).
-- **Audio Redirection**: Clean PulseAudio architecture with virtual null sinks (`output` and `input`), while PipeWire is automatically masked to prevent sound server conflicts.
+- **Audio Redirection**: PipeWire audio with WirePlumber session management and `pipewire-pulse` for PulseAudio client compatibility.
 - **Gamepad / Joystick Passthrough**: Ready-to-use host script to pass gamepad devices into the container.
 
 ---
@@ -46,7 +46,7 @@ Browser ── HTTP :3000 / HTTPS :3001 ── Selkies 2.3.1
                                               └─ applications and XWayland
 
 systemd --user: selkies.service runs `selkies session --host`
-                PulseAudio provides virtual output/input devices
+                PipeWire + WirePlumber provide audio; pipewire-pulse serves PulseAudio clients
 ```
 
 Selkies serves the browser client, HTTPS, WebSockets, and Pelorus directly. Nginx is not used.
@@ -379,7 +379,7 @@ This maps `/dev/input/js0-3` and `/dev/input/event1000-1003` into the container 
 ### Service Verification Commands
 
 ```bash
-systemctl --user status selkies pulseaudio
+systemctl --user status selkies pipewire pipewire-pulse wireplumber
 journalctl --user -u selkies -n 80 --no-pager
 ls -l "$XDG_RUNTIME_DIR"/wayland-*
 ss -ltnp | grep -E ':(3000|3001|5000)\b'
@@ -398,7 +398,7 @@ The Selkies page and Pelorus are served by the same process and listener. The Co
 - **Pelorus geometry mode:** use `bash setup.sh pelorus`; confirm the log reports the built-in Selkies WM and that the session uses `SELKIES_WM=true` and `SELKIES_DESKTOP=true`.
 - **Authentication prompt does not work:** rerun setup with `PASSWORD=...`; the password is stored in `~/.config/selkies/basic-auth-password` with mode 0600.
 - **HTTPS certificate warning:** the default snakeoil certificate is self-signed; configure a trusted certificate using `SELKIES_HTTPS_CERT` and `SELKIES_HTTPS_KEY`.
-- **Missing audio:** confirm PulseAudio virtual sinks with `pactl list short sinks` and that PipeWire remains masked.
+- **Missing audio:** confirm PipeWire and WirePlumber are active with `systemctl --user status pipewire pipewire-pulse wireplumber`, then inspect devices with `pactl list short sinks` and `pactl list short sources`.
 
 For a concise service checklist, see [troubleshoot.txt](troubleshoot.txt).
 

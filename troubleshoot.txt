@@ -4,7 +4,7 @@
 
 1. CHECK SYSTEMD USER SERVICES
 --------------------------------------------------------------------------------
-systemctl --user status selkies pulseaudio
+systemctl --user status selkies pipewire pipewire-pulse wireplumber
 
 2. VIEW SESSION LOGS
 --------------------------------------------------------------------------------
@@ -12,8 +12,8 @@ systemctl --user status selkies pulseaudio
 journalctl --user -u selkies -n 80 --no-pager
 journalctl --user -u selkies -f
 
-# PulseAudio
-journalctl --user -u pulseaudio -n 30 --no-pager
+# PipeWire session manager and PulseAudio compatibility server
+journalctl --user -u pipewire -u pipewire-pulse -u wireplumber -n 30 --no-pager
 
 3. VERIFY WAYLAND SOCKETS AND DESKTOP PROCESSES
 --------------------------------------------------------------------------------
