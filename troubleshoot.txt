@@ -1,5 +1,5 @@
 ================================================================================
- SELKIES 2.3.1 (WAYLAND) ON LXC - SERVICE TROUBLESHOOTING
+ SELKIES 2.3.0 (WAYLAND) ON LXC - SERVICE TROUBLESHOOTING
 ================================================================================
 
 1. CHECK SYSTEMD USER SERVICES
